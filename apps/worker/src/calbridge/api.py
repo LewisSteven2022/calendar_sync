@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException
@@ -11,8 +13,8 @@ from calbridge.config import get_settings
 from calbridge.icloud import ICloudError, discover_calendars
 from calbridge.store import Store
 
-app = FastAPI(title="Daybridge worker")
 settings = get_settings()
+_loop_started = False
 
 
 def _store() -> Store:
@@ -48,6 +50,42 @@ class GoogleBody(BaseModel):
 
 class SyncBody(BaseModel):
     user_id: str
+
+
+async def _loop() -> None:
+    while True:
+        try:
+            store = _store()
+            for user_id in store.active_user_ids():
+                try:
+                    run_user_sync(
+                        store,
+                        user_id,
+                        settings.google_client_id,
+                        settings.google_client_secret,
+                    )
+                except Exception as exc:
+                    store.mark_sync(user_id, error=str(exc))
+        except Exception as exc:
+            print(f"worker: sync loop tick failed: {exc}")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global _loop_started
+    task = asyncio.create_task(_loop())
+    _loop_started = True
+    try:
+        yield
+    finally:
+        _loop_started = False
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="Daybridge worker", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -92,17 +130,11 @@ def sync_one(body: SyncBody, x_worker_secret: str | None = Header(default=None))
 
 @app.post("/run-loop")
 async def run_loop(x_worker_secret: str | None = Header(default=None)) -> dict[str, str]:
+    """Optional manual kick; no-op if the lifespan loop is already running."""
+    global _loop_started
     _auth(x_worker_secret)
+    if _loop_started:
+        return {"status": "already_running"}
     asyncio.create_task(_loop())
+    _loop_started = True
     return {"status": "started"}
-
-
-async def _loop() -> None:
-    store = _store()
-    while True:
-        for user_id in store.active_user_ids():
-            try:
-                run_user_sync(store, user_id, settings.google_client_id, settings.google_client_secret)
-            except Exception as exc:
-                store.mark_sync(user_id, error=str(exc))
-        await asyncio.sleep(60)
