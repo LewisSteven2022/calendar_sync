@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+from typing import Any
+
+from supabase import Client, create_client
+
+from calbridge.crypto import decrypt_secret, encrypt_secret
+from calbridge.models import EventMapping
+
+
+class Store:
+    def __init__(self, url: str, service_key: str, encryption_key: str):
+        self.client: Client = create_client(url, service_key)
+        self.encryption_key = encryption_key
+
+    def upsert_connection(self, user_id: str, fields: dict[str, Any]) -> None:
+        payload = {"user_id": user_id, **fields}
+        self.client.table("connections").upsert(payload).execute()
+
+    def get_connection(self, user_id: str) -> dict[str, Any] | None:
+        result = self.client.table("connections").select("*").eq("user_id", user_id).limit(1).execute()
+        rows = result.data or []
+        return rows[0] if rows else None
+
+    def set_google(self, user_id: str, refresh_token: str, email: str) -> None:
+        enc = encrypt_secret(self.encryption_key, refresh_token)
+        existing = self.get_connection(user_id)
+        if existing:
+            self.client.table("connections").update(
+                {"google_refresh_token_enc": enc, "google_email": email}
+            ).eq("user_id", user_id).execute()
+            return
+        self.upsert_connection(
+            user_id,
+            {"google_refresh_token_enc": enc, "google_email": email, "status": "onboarding"},
+        )
+
+    def set_icloud(self, user_id: str, apple_id: str, app_password: str) -> None:
+        enc = encrypt_secret(self.encryption_key, app_password)
+        existing = self.get_connection(user_id)
+        if existing:
+            self.client.table("connections").update(
+                {"icloud_apple_id": apple_id, "icloud_password_enc": enc}
+            ).eq("user_id", user_id).execute()
+            return
+        self.upsert_connection(
+            user_id,
+            {"icloud_apple_id": apple_id, "icloud_password_enc": enc, "status": "onboarding"},
+        )
+
+    def google_refresh_token(self, user_id: str) -> str:
+        row = self.get_connection(user_id)
+        if not row or not row.get("google_refresh_token_enc"):
+            raise ValueError("Google is not connected")
+        return decrypt_secret(self.encryption_key, row["google_refresh_token_enc"])
+
+    def icloud_password(self, user_id: str) -> tuple[str, str]:
+        row = self.get_connection(user_id)
+        if not row or not row.get("icloud_password_enc") or not row.get("icloud_apple_id"):
+            raise ValueError("iCloud is not connected")
+        return row["icloud_apple_id"], decrypt_secret(self.encryption_key, row["icloud_password_enc"])
+
+    def replace_calendars(self, user_id: str, calendars: list[dict], default_href: str | None) -> None:
+        self.client.table("calendars").delete().eq("user_id", user_id).execute()
+        rows = []
+        for calendar in calendars:
+            rows.append(
+                {
+                    "user_id": user_id,
+                    "href": calendar["href"],
+                    "display_name": calendar["display_name"],
+                    "writable": calendar.get("writable", False),
+                    "enabled": calendar.get("enabled", True),
+                    "is_default": calendar["href"] == default_href,
+                }
+            )
+        if rows:
+            self.client.table("calendars").insert(rows).execute()
+        self.client.table("connections").update(
+            {"default_calendar_href": default_href, "status": "active", "last_error": None}
+        ).eq("user_id", user_id).execute()
+
+    def list_calendars(self, user_id: str) -> list[dict]:
+        result = self.client.table("calendars").select("*").eq("user_id", user_id).execute()
+        return result.data or []
+
+    def list_mappings(self, user_id: str) -> list[EventMapping]:
+        result = self.client.table("event_map").select("*").eq("user_id", user_id).execute()
+        out: list[EventMapping] = []
+        for row in result.data or []:
+            out.append(
+                EventMapping(
+                    apple_uid=row["apple_uid"],
+                    apple_calendar_href=row["apple_calendar_href"],
+                    google_event_id=row["google_event_id"],
+                    apple_etag=row.get("apple_etag"),
+                    google_etag=row.get("google_etag"),
+                    origin=row["origin"],
+                    generation=row.get("generation") or 1,
+                    last_written_hash=row.get("last_written_hash"),
+                )
+            )
+        return out
+
+    def upsert_mapping(self, user_id: str, mapping: EventMapping) -> None:
+        self.client.table("event_map").upsert(
+            {
+                "user_id": user_id,
+                "apple_uid": mapping.apple_uid,
+                "apple_calendar_href": mapping.apple_calendar_href,
+                "google_event_id": mapping.google_event_id,
+                "apple_etag": mapping.apple_etag,
+                "google_etag": mapping.google_etag,
+                "origin": mapping.origin,
+                "generation": mapping.generation,
+                "last_written_hash": mapping.last_written_hash,
+            },
+            on_conflict="user_id,apple_uid,apple_calendar_href",
+        ).execute()
+
+    def delete_mapping(self, user_id: str, apple_uid: str, calendar_href: str) -> None:
+        self.client.table("event_map").delete().eq("user_id", user_id).eq("apple_uid", apple_uid).eq(
+            "apple_calendar_href", calendar_href
+        ).execute()
+
+    def mark_sync(self, user_id: str, error: str | None = None) -> None:
+        from datetime import datetime, timezone
+
+        fields: dict[str, Any] = {"last_sync_at": datetime.now(timezone.utc).isoformat()}
+        if error:
+            fields["status"] = "error"
+            fields["last_error"] = error
+        else:
+            fields["status"] = "active"
+            fields["last_error"] = None
+        self.client.table("connections").update(fields).eq("user_id", user_id).execute()
+
+    def active_user_ids(self) -> list[str]:
+        result = self.client.table("connections").select("user_id").eq("status", "active").execute()
+        return [row["user_id"] for row in (result.data or [])]

@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from typing import Any
+
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+
+from calbridge.mapper import google_to_normalized, normalized_to_google
+from calbridge.models import NormalizedEvent
+
+SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
+
+
+def _service(refresh_token: str, client_id: str, client_secret: str):
+    creds = Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=client_id,
+        client_secret=client_secret,
+        scopes=SCOPES,
+    )
+    creds.refresh(Request())
+    return build("calendar", "v3", credentials=creds, cache_discovery=False)
+
+
+def list_primary_events(refresh_token: str, client_id: str, client_secret: str) -> list[NormalizedEvent]:
+    service = _service(refresh_token, client_id, client_secret)
+    events: list[NormalizedEvent] = []
+    page_token = None
+    while True:
+        response = (
+            service.events()
+            .list(
+                calendarId="primary",
+                pageToken=page_token,
+                singleEvents=False,
+                showDeleted=False,
+                maxResults=250,
+            )
+            .execute()
+        )
+        for item in response.get("items", []):
+            events.append(google_to_normalized(item, "primary"))
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    return events
+
+
+def create_event(refresh_token: str, client_id: str, client_secret: str, event: NormalizedEvent) -> dict[str, Any]:
+    service = _service(refresh_token, client_id, client_secret)
+    body = normalized_to_google(event)
+    return service.events().insert(calendarId="primary", body=body).execute()
+
+
+def update_event(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    google_event_id: str,
+    event: NormalizedEvent,
+) -> dict[str, Any]:
+    service = _service(refresh_token, client_id, client_secret)
+    body = normalized_to_google(event)
+    return service.events().patch(calendarId="primary", eventId=google_event_id, body=body).execute()
+
+
+def delete_event(refresh_token: str, client_id: str, client_secret: str, google_event_id: str) -> None:
+    service = _service(refresh_token, client_id, client_secret)
+    service.events().delete(calendarId="primary", eventId=google_event_id).execute()

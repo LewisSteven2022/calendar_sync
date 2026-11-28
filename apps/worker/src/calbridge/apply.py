@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from calbridge import google_cal, icloud
+from calbridge.mapper import event_hash
+from calbridge.models import EventMapping, NormalizedEvent, SyncAction
+from calbridge.store import Store
+
+
+def apply_actions(
+    store: Store,
+    user_id: str,
+    actions: list[SyncAction],
+    apple_id: str,
+    app_password: str,
+    google_refresh: str,
+    google_client_id: str,
+    google_client_secret: str,
+) -> dict[str, int]:
+    counts = {"create_google": 0, "update_google": 0, "delete_google": 0, "create_apple": 0, "update_apple": 0, "delete_apple": 0}
+    for action in actions:
+        counts[action.type] = counts.get(action.type, 0) + 1
+        if action.type == "create_google" and action.event:
+            created = google_cal.create_event(google_refresh, google_client_id, google_client_secret, action.event)
+            store.upsert_mapping(
+                user_id,
+                EventMapping(
+                    apple_uid=action.event.uid,
+                    apple_calendar_href=action.event.calendar_href,
+                    google_event_id=created["id"],
+                    apple_etag=action.event.etag,
+                    google_etag=created.get("etag"),
+                    origin="apple",
+                    generation=1,
+                    last_written_hash=event_hash(action.event),
+                ),
+            )
+        elif action.type == "update_google" and action.event and action.mapping:
+            updated = google_cal.update_event(
+                google_refresh,
+                google_client_id,
+                google_client_secret,
+                action.mapping.google_event_id,
+                action.event,
+            )
+            action.mapping.google_etag = updated.get("etag")
+            action.mapping.apple_etag = action.event.etag
+            action.mapping.last_written_hash = event_hash(action.event)
+            action.mapping.generation += 1
+            store.upsert_mapping(user_id, action.mapping)
+        elif action.type == "delete_google":
+            google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
+            if google_id:
+                google_cal.delete_event(google_refresh, google_client_id, google_client_secret, google_id)
+            if action.mapping:
+                store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
+        elif action.type == "create_apple" and action.event:
+            href = action.extra.get("calendar_href") or action.event.calendar_href
+            apple_event = action.event
+            if apple_event.uid.startswith("google:"):
+                apple_event = NormalizedEvent(
+                    **{**apple_event.__dict__, "uid": str(uuid4()), "calendar_href": href, "origin": "google"}
+                )
+            icloud.put_event(apple_id, app_password, href, apple_event)
+            gid = action.event.google_event_id or ""
+            store.upsert_mapping(
+                user_id,
+                EventMapping(
+                    apple_uid=apple_event.uid,
+                    apple_calendar_href=href,
+                    google_event_id=gid,
+                    apple_etag=action.event.etag,
+                    google_etag=action.event.etag,
+                    origin="google",
+                    generation=1,
+                    last_written_hash=event_hash(action.event),
+                ),
+            )
+        elif action.type == "update_apple" and action.event:
+            icloud.put_event(apple_id, app_password, action.event.calendar_href, action.event)
+            if action.mapping:
+                action.mapping.apple_etag = action.event.etag
+                action.mapping.last_written_hash = event_hash(action.event)
+                action.mapping.generation += 1
+                store.upsert_mapping(user_id, action.mapping)
+        elif action.type == "delete_apple" and action.mapping:
+            icloud.delete_event(
+                apple_id,
+                app_password,
+                action.mapping.apple_calendar_href,
+                action.mapping.apple_uid,
+            )
+            store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
+    store.mark_sync(user_id)
+    return counts
+
+
+def run_user_sync(store: Store, user_id: str, google_client_id: str, google_client_secret: str) -> dict:
+    apple_id, app_password = store.icloud_password(user_id)
+    google_refresh = store.google_refresh_token(user_id)
+    calendars = [c for c in store.list_calendars(user_id) if c.get("enabled")]
+    default_href = next((c["href"] for c in calendars if c.get("is_default")), calendars[0]["href"] if calendars else "")
+    writable = {c["href"] for c in calendars if c.get("writable")}
+    apple_events = icloud.list_events(apple_id, app_password, calendars)
+    google_events = google_cal.list_primary_events(google_refresh, google_client_id, google_client_secret)
+    mappings = store.list_mappings(user_id)
+    from calbridge.engine import reconcile
+
+    actions = reconcile(apple_events, google_events, mappings, default_href, writable)
+    counts = apply_actions(
+        store,
+        user_id,
+        actions,
+        apple_id,
+        app_password,
+        google_refresh,
+        google_client_id,
+        google_client_secret,
+    )
+    return {"actions": len(actions), "counts": counts, "synced_at": datetime.now(timezone.utc).isoformat()}

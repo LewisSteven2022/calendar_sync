@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.env.local
+.venv
+venv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+apps/web/.next/
+apps/web/node_modules/
+apps/worker/.venv/
+*.egg-info/
+dist/
+.idea/
+.vscode/

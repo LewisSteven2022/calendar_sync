@@ -1,0 +1,78 @@
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from typing import Any
+from uuid import uuid4
+
+from icalendar import Calendar, Event, vDDDTypes
+
+from calbridge.models import NormalizedEvent
+
+
+def ics_to_normalized(raw: str | bytes, calendar_href: str, etag: str | None, writable: bool) -> NormalizedEvent | None:
+    calendar = Calendar.from_ical(raw)
+    vevent = None
+    for component in calendar.walk("VEVENT"):
+        vevent = component
+        break
+    if vevent is None:
+        return None
+    uid = str(vevent.get("uid") or uuid4())
+    dtstart = _unwrap(vevent.get("dtstart"))
+    dtend = _unwrap(vevent.get("dtend"))
+    all_day = isinstance(dtstart, date) and not isinstance(dtstart, datetime)
+    if dtend is None and dtstart is not None:
+        dtend = dtstart + (timedelta(days=1) if all_day else timedelta(hours=1))
+    rrule = None
+    if vevent.get("rrule"):
+        rrule = vevent.get("rrule").to_ical().decode("utf-8")
+    updated = _unwrap(vevent.get("last-modified") or vevent.get("dtstamp"))
+    if isinstance(updated, datetime) and updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    if not isinstance(updated, datetime):
+        updated = None
+    return NormalizedEvent(
+        uid=uid,
+        calendar_href=calendar_href,
+        summary=str(vevent.get("summary") or ""),
+        description=str(vevent.get("description") or ""),
+        location=str(vevent.get("location") or ""),
+        start=dtstart or datetime.now(timezone.utc),
+        end=dtend or datetime.now(timezone.utc),
+        all_day=all_day,
+        rrule=rrule,
+        etag=etag,
+        updated=updated,
+        origin="apple",
+        writable=writable,
+    )
+
+
+def normalized_to_ics(event: NormalizedEvent) -> str:
+    calendar = Calendar()
+    calendar.add("prodid", "-//Daybridge//EN")
+    calendar.add("version", "2.0")
+    vevent = Event()
+    vevent.add("uid", event.uid if not event.uid.startswith("google:") else str(uuid4()))
+    vevent.add("summary", event.summary)
+    if event.description:
+        vevent.add("description", event.description)
+    if event.location:
+        vevent.add("location", event.location)
+    vevent.add("dtstart", event.start)
+    vevent.add("dtend", event.end)
+    if event.rrule:
+        vevent.add("rrule", event.rrule)
+    vevent.add("dtstamp", datetime.now(timezone.utc))
+    calendar.add_component(vevent)
+    return calendar.to_ical().decode("utf-8")
+
+
+def _unwrap(value: Any) -> datetime | date | None:
+    if value is None:
+        return None
+    if isinstance(value, vDDDTypes):
+        value = value.dt
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
