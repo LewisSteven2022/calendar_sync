@@ -26,15 +26,15 @@ export default function Home() {
           <aside className="rounded-2xl border border-line/80 bg-surface-soft/70 p-5">
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">Sync preview</p>
             <ul className="mt-5 space-y-3 text-sm">
-              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+              <li className="rounded-xl border border-line/80 bg-surface-elevated p-3">
                 <p className="font-medium">Design review</p>
                 <p className="mt-1 text-xs text-muted">Shared from iCloud Family calendar</p>
               </li>
-              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+              <li className="rounded-xl border border-line/80 bg-surface-elevated p-3">
                 <p className="font-medium">Client kickoff</p>
                 <p className="mt-1 text-xs text-muted">Written to Default Google Calendar</p>
               </li>
-              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+              <li className="rounded-xl border border-line/80 bg-surface-elevated p-3">
                 <p className="font-medium">Travel day</p>
                 <p className="mt-1 text-xs text-muted">Updates stay synced both directions</p>
               </li>

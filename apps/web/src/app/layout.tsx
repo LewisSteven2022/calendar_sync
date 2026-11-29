@@ -23,7 +23,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${figtree.variable} ${newsreader.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-paper text-ink selection:bg-signal/30 selection:text-white">
+      <body className="min-h-full flex flex-col bg-paper text-ink selection:bg-signal/25 selection:text-ink">
         {children}
       </body>
     </html>
