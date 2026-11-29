@@ -12,12 +12,20 @@ export default async function OnboardingPage() {
   const data = (Array.isArray(rows) ? rows[0] : rows) as ConnectionStatus | null;
 
   return (
-    <main className="mx-auto flex min-h-full w-full max-w-xl flex-col gap-8 px-6 py-12">
-      <h1 className="display text-4xl">Set up sync</h1>
-      <OnboardingWizard
-        googleConnected={Boolean(data?.google_connected)}
-        googleEmail={data?.google_email ?? null}
-      />
+    <main className="app-shell flex min-h-full flex-col gap-8">
+      <header className="max-w-2xl">
+        <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted">Onboarding</p>
+        <h1 className="display mt-3 text-4xl sm:text-5xl">Set up sync</h1>
+        <p className="mt-3 text-sm text-muted sm:text-base">
+          Connect Google, add your iCloud app password, then choose which calendars Daybridge should mirror.
+        </p>
+      </header>
+      <section className="panel p-6 sm:p-8">
+        <OnboardingWizard
+          googleConnected={Boolean(data?.google_connected)}
+          googleEmail={data?.google_email ?? null}
+        />
+      </section>
     </main>
   );
 }

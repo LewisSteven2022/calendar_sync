@@ -17,12 +17,14 @@ export default async function DashboardPage() {
 
   if (!connection?.google_connected || !connection?.icloud_connected || connection.status === "onboarding") {
     return (
-      <main className="mx-auto max-w-xl px-6 py-16">
-        <h1 className="display text-4xl">Finish setup</h1>
-        <p className="mt-3 text-muted">Connect Google and iCloud before the first sync.</p>
-        <Link href="/onboarding" className="mt-6 inline-block rounded-md bg-ink px-5 py-2.5 text-white">
-          Continue onboarding
-        </Link>
+      <main className="app-shell max-w-3xl">
+        <section className="panel p-7 sm:p-10">
+          <h1 className="display text-4xl">Finish setup</h1>
+          <p className="mt-3 text-muted">Connect Google and iCloud before the first sync.</p>
+          <Link href="/onboarding" className="btn-primary mt-6 inline-block px-5 py-2.5 text-sm font-medium">
+            Continue onboarding
+          </Link>
+        </section>
       </main>
     );
   }
@@ -34,7 +36,7 @@ export default async function DashboardPage() {
     .order("display_name");
 
   return (
-    <main className="mx-auto min-h-full w-full max-w-2xl px-6 py-12">
+    <main className="app-shell min-h-full max-w-4xl">
       <DashboardClient
         googleEmail={connection.google_email}
         appleId={connection.icloud_apple_id}
