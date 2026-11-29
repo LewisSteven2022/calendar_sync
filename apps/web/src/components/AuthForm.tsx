@@ -31,18 +31,18 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
-      <label className="flex flex-col gap-1 text-sm">
+    <form onSubmit={onSubmit} className="flex flex-col gap-5">
+      <label className="flex flex-col gap-2 text-sm text-muted">
         Email
         <input
           type="email"
           required
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="rounded-md border border-line bg-white px-3 py-2"
+          className="field px-3.5 py-2.5 text-sm"
         />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-2 text-sm text-muted">
         Password
         <input
           type="password"
@@ -50,14 +50,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           minLength={8}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="rounded-md border border-line bg-white px-3 py-2"
+          className="field px-3.5 py-2.5 text-sm"
         />
       </label>
       {error ? <p className="text-sm text-ribbon">{error}</p> : null}
       <button
         type="submit"
         disabled={pending}
-        className="rounded-md bg-ink px-4 py-2.5 text-white disabled:opacity-60"
+        className="btn-primary px-4 py-2.5 text-sm font-medium disabled:opacity-60"
       >
         {pending ? "Please wait…" : mode === "signup" ? "Create account" : "Log in"}
       </button>

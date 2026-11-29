@@ -2,32 +2,46 @@ import Link from "next/link";
 
 export default function Home() {
   return (
-    <main className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-10 px-6 py-16">
-      <p className="text-sm text-muted">Daybridge</p>
-      <div className="flex gap-8">
-        <div className="hidden w-16 shrink-0 flex-col border-r border-line pr-4 pt-2 text-right text-xs text-muted sm:flex">
-          <span>09:00</span>
-          <span className="mt-8">09:30</span>
-          <span className="mt-8">10:00</span>
-        </div>
-        <div>
-          <h1 className="display max-w-xl text-4xl leading-tight sm:text-5xl">
-            Your iCloud meetings, on Gmail. Shared calendars included.
-          </h1>
-          <p className="mt-5 max-w-lg text-lg text-muted">
-            Connect once. Stay out of the app. Apple Calendar and Gmail keep the
-            same appointments even when your Mac is asleep.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/signup" className="rounded-md bg-ink px-5 py-2.5 text-white">
-              Create an account
-            </Link>
-            <Link href="/login" className="rounded-md border border-line px-5 py-2.5">
-              Log in
-            </Link>
+    <main className="app-shell flex min-h-full flex-col justify-center gap-10">
+      <section className="panel p-7 sm:p-10">
+        <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_15.5rem]">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted">Daybridge</p>
+            <h1 className="display mt-4 max-w-2xl text-4xl leading-[1.05] sm:text-6xl">
+              iCloud and Gmail in perfect event sync.
+            </h1>
+            <p className="mt-6 max-w-xl text-base leading-relaxed text-muted sm:text-lg">
+              Daybridge mirrors your Apple Calendar events to Gmail, including shared calendars.
+              Set it once and your timeline stays aligned without keeping a browser open.
+            </p>
+            <div className="mt-9 flex flex-wrap gap-3">
+              <Link href="/signup" className="btn-primary px-5 py-2.5 text-sm font-medium">
+                Create account
+              </Link>
+              <Link href="/login" className="btn-secondary px-5 py-2.5 text-sm font-medium">
+                Log in
+              </Link>
+            </div>
           </div>
+          <aside className="rounded-2xl border border-line/80 bg-surface-soft/70 p-5">
+            <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted">Sync preview</p>
+            <ul className="mt-5 space-y-3 text-sm">
+              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+                <p className="font-medium">Design review</p>
+                <p className="mt-1 text-xs text-muted">Shared from iCloud Family calendar</p>
+              </li>
+              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+                <p className="font-medium">Client kickoff</p>
+                <p className="mt-1 text-xs text-muted">Written to primary Google calendar</p>
+              </li>
+              <li className="rounded-xl border border-line/80 bg-black/25 p-3">
+                <p className="font-medium">Travel day</p>
+                <p className="mt-1 text-xs text-muted">Updates stay synced both directions</p>
+              </li>
+            </ul>
+          </aside>
         </div>
-      </div>
+      </section>
     </main>
   );
 }

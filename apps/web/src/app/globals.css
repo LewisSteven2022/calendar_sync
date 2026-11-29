@@ -1,13 +1,15 @@
 @import "tailwindcss";
 
 :root {
-  --ink: #1c2a38;
-  --muted: #5c6b7a;
-  --paper: #eef2f6;
-  --card: #f7f9fb;
-  --line: #c9d4e0;
-  --signal: #2f6fed;
-  --ribbon: #c23b3b;
+  --ink: #e7edf4;
+  --muted: #9ea9b8;
+  --paper: #05080f;
+  --card: #0b111a;
+  --line: #1d2735;
+  --signal: #6f8dff;
+  --ribbon: #ff7288;
+  --surface-soft: #0e1522;
+  --surface-elevated: #131d2c;
 }
 
 @theme inline {
@@ -18,6 +20,8 @@
   --color-line: var(--line);
   --color-signal: var(--signal);
   --color-ribbon: var(--ribbon);
+  --color-surface-soft: var(--surface-soft);
+  --color-surface-elevated: var(--surface-elevated);
   --font-sans: var(--font-figtree);
   --font-display: var(--font-newsreader);
 }
@@ -30,17 +34,69 @@ body {
 
 body {
   font-family: var(--font-figtree), system-ui, sans-serif;
+  min-height: 100%;
+  background-image:
+    radial-gradient(circle at 12% -10%, rgba(111, 141, 255, 0.2), transparent 32%),
+    radial-gradient(circle at 86% -6%, rgba(140, 95, 255, 0.16), transparent 28%),
+    linear-gradient(180deg, #070c16 0%, #05080f 42%, #05080f 100%);
+  letter-spacing: -0.01em;
 }
 
 h1,
 h2,
 .display {
   font-family: var(--font-newsreader), Georgia, serif;
+  letter-spacing: -0.02em;
 }
 
 :focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 3px;
+}
+
+.app-shell {
+  margin: 0 auto;
+  width: 100%;
+  max-width: 72rem;
+  padding: 3.5rem 1.5rem;
+}
+
+.panel {
+  border: 1px solid color-mix(in srgb, var(--line) 76%, white 24%);
+  border-radius: 1rem;
+  background: linear-gradient(160deg, rgba(19, 29, 44, 0.86) 0%, rgba(11, 17, 26, 0.92) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    0 24px 60px rgba(0, 0, 0, 0.38);
+}
+
+.btn-primary {
+  border-radius: 0.75rem;
+  background: linear-gradient(135deg, #5f7dff 0%, #4f6ef5 46%, #5576ff 100%);
+  color: #f7faff;
+  box-shadow: 0 10px 26px rgba(92, 120, 250, 0.34);
+}
+
+.btn-primary:hover {
+  filter: brightness(1.04);
+}
+
+.btn-secondary {
+  border-radius: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--line) 74%, white 26%);
+  background: rgba(14, 21, 34, 0.72);
+  color: var(--ink);
+}
+
+.field {
+  border: 1px solid color-mix(in srgb, var(--line) 74%, white 26%);
+  border-radius: 0.75rem;
+  background: rgba(6, 10, 16, 0.84);
+  color: var(--ink);
+}
+
+.field::placeholder {
+  color: color-mix(in srgb, var(--muted) 88%, white 12%);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -77,21 +77,27 @@ export function OnboardingWizard({
 
   return (
     <div className="flex flex-col gap-8">
-      <ol className="flex gap-4 text-sm text-muted">
-        <li className={step === 1 ? "text-ink" : ""}>1 Google</li>
-        <li className={step === 2 ? "text-ink" : ""}>2 iCloud</li>
-        <li className={step === 3 ? "text-ink" : ""}>3 Calendars</li>
+      <ol className="grid gap-3 text-sm text-muted sm:grid-cols-3">
+        <li className={`rounded-lg border px-3 py-2 ${step === 1 ? "border-signal/80 bg-signal/10 text-ink" : "border-line/80 bg-surface-soft/55"}`}>
+          1 Google
+        </li>
+        <li className={`rounded-lg border px-3 py-2 ${step === 2 ? "border-signal/80 bg-signal/10 text-ink" : "border-line/80 bg-surface-soft/55"}`}>
+          2 iCloud
+        </li>
+        <li className={`rounded-lg border px-3 py-2 ${step === 3 ? "border-signal/80 bg-signal/10 text-ink" : "border-line/80 bg-surface-soft/55"}`}>
+          3 Calendars
+        </li>
       </ol>
 
       {step === 1 ? (
-        <section className="rounded-lg border border-line bg-card p-6">
+        <section className="rounded-xl border border-line/90 bg-surface-soft/65 p-6">
           <h2 className="display text-3xl">Connect Gmail</h2>
-          <p className="mt-2 text-muted">
+          <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
             Daybridge writes Apple meetings onto your primary Google calendar.
           </p>
           <a
             href="/api/google/start"
-            className="mt-6 inline-block rounded-md bg-ink px-5 py-2.5 text-white"
+            className="btn-primary mt-6 inline-block px-5 py-2.5 text-sm font-medium"
           >
             Continue with Google
           </a>
@@ -99,9 +105,9 @@ export function OnboardingWizard({
       ) : null}
 
       {step === 2 ? (
-        <section className="rounded-lg border border-line bg-card p-6">
+        <section className="rounded-xl border border-line/90 bg-surface-soft/65 p-6">
           <h2 className="display text-3xl">Connect iCloud</h2>
-          <p className="mt-2 text-muted">
+          <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
             Google is connected{googleEmail ? ` as ${googleEmail}` : ""}. Apple does not
             allow Sign in with Apple for Calendar, so you need an app-specific password.
           </p>
@@ -122,7 +128,7 @@ export function OnboardingWizard({
               placeholder="Apple ID email"
               value={appleId}
               onChange={(e) => setAppleId(e.target.value)}
-              className="rounded-md border border-line bg-white px-3 py-2"
+              className="field px-3.5 py-2.5 text-sm"
             />
             <input
               type="password"
@@ -130,9 +136,9 @@ export function OnboardingWizard({
               placeholder="xxxx-xxxx-xxxx-xxxx"
               value={appPassword}
               onChange={(e) => setAppPassword(e.target.value)}
-              className="rounded-md border border-line bg-white px-3 py-2"
+              className="field px-3.5 py-2.5 text-sm"
             />
-            <button className="rounded-md bg-ink px-4 py-2.5 text-white" disabled={pending}>
+            <button className="btn-primary px-4 py-2.5 text-sm font-medium" disabled={pending}>
               {pending ? "Checking iCloud…" : "List my calendars"}
             </button>
           </form>
@@ -140,15 +146,15 @@ export function OnboardingWizard({
       ) : null}
 
       {step === 3 ? (
-        <form onSubmit={save} className="rounded-lg border border-line bg-card p-6">
+        <form onSubmit={save} className="rounded-xl border border-line/90 bg-surface-soft/65 p-6">
           <h2 className="display text-3xl">Choose calendars</h2>
-          <p className="mt-2 text-muted">
+          <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
             Shared calendars appear here if they are on your iCloud account. Read-only ones
             sync Apple → Google only.
           </p>
           <ul className="mt-6 flex flex-col gap-3">
             {calendars.map((calendar) => (
-              <li key={calendar.href} className="flex items-start justify-between gap-4 border-b border-line pb-3">
+              <li key={calendar.href} className="flex items-start justify-between gap-4 rounded-lg border border-line/75 bg-black/20 p-3">
                 <label className="flex items-start gap-3">
                   <input
                     type="checkbox"
@@ -182,7 +188,7 @@ export function OnboardingWizard({
               </li>
             ))}
           </ul>
-          <button className="mt-6 rounded-md bg-ink px-4 py-2.5 text-white" disabled={pending || !defaultHref}>
+          <button className="btn-primary mt-6 px-4 py-2.5 text-sm font-medium" disabled={pending || !defaultHref}>
             {pending ? "Starting first sync…" : "Finish and sync"}
           </button>
         </form>
