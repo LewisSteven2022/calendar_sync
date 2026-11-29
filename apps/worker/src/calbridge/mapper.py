@@ -4,8 +4,12 @@ import hashlib
 import json
 from datetime import date, datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from calbridge.models import NormalizedEvent
+
+# Fallback when Apple/iCloud emits floating times or a fixed offset with no IANA key.
+DEFAULT_EVENT_TIMEZONE = "Europe/Jersey"
 
 
 def event_hash(event: NormalizedEvent) -> str:
@@ -92,11 +96,42 @@ def normalized_to_google(event: NormalizedEvent) -> dict[str, Any]:
         body["start"] = {"date": start_date.isoformat()}
         body["end"] = {"date": end_date.isoformat()}
     else:
-        body["start"] = {"dateTime": _stamp(event.start)}
-        body["end"] = {"dateTime": _stamp(event.end)}
+        tz_name = event_timezone_name(event.start)
+        body["start"] = google_timed_block(event.start, tz_name)
+        body["end"] = google_timed_block(event.end, tz_name)
     if event.rrule:
         body["recurrence"] = [f"RRULE:{event.rrule}"]
     return body
+
+
+def event_timezone_name(value: datetime | date) -> str:
+    """IANA zone for Google Calendar writes.
+
+    Prefer an explicit ZoneInfo key on the timestamp; otherwise use Europe/Jersey
+    so timed inserts never omit timeZone (Google 400: Missing time zone definition).
+    """
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        key = getattr(value.tzinfo, "key", None)
+        if isinstance(key, str) and key:
+            return key
+    return DEFAULT_EVENT_TIMEZONE
+
+
+def google_timed_block(value: datetime | date, tz_name: str | None = None) -> dict[str, str]:
+    """Build a Google ``start``/``end`` object with dateTime + timeZone."""
+    zone_name = tz_name or event_timezone_name(value)
+    zone = ZoneInfo(zone_name)
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            local = value.replace(tzinfo=zone)
+        else:
+            local = value.astimezone(zone)
+    else:
+        local = datetime(value.year, value.month, value.day, tzinfo=zone)
+    return {
+        "dateTime": local.isoformat(timespec="seconds"),
+        "timeZone": zone_name,
+    }
 
 
 def _google_when(block: dict[str, Any]) -> tuple[datetime | date, bool]:
@@ -105,10 +140,11 @@ def _google_when(block: dict[str, Any]) -> tuple[datetime | date, bool]:
     raw = block.get("dateTime")
     if not raw:
         return datetime.now(timezone.utc), False
-    return _parse_google_dt(raw) or datetime.now(timezone.utc), False
+    parsed = _parse_google_dt(raw, block.get("timeZone"))
+    return parsed or datetime.now(timezone.utc), False
 
 
-def _parse_google_dt(raw: str | None) -> datetime | None:
+def _parse_google_dt(raw: str | None, time_zone: str | None = None) -> datetime | None:
     if not raw:
         return None
     text = raw.replace("Z", "+00:00")
@@ -117,5 +153,9 @@ def _parse_google_dt(raw: str | None) -> datetime | None:
     except ValueError:
         return None
     if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+        zone_name = time_zone or DEFAULT_EVENT_TIMEZONE
+        try:
+            value = value.replace(tzinfo=ZoneInfo(zone_name))
+        except Exception:
+            value = value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
     return value
