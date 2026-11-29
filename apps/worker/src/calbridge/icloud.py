@@ -43,10 +43,78 @@ def align_client_to_calendar_href(client: Any, calendar_href: str) -> None:
     client.url = resolve_calendar_client_url(root, calendar_href)
 
 
+def configure_caldav_http_session(client: Any) -> str:
+    """Disable niquests HTTP/3 on the CalDAV client session.
+
+    Production sync failed against iCloud with:
+    ``HTTP/3 connection terminated with error UNKNOWN_ERROR (0x0)``.
+    caldav 3.x uses niquests, which negotiates HTTP/3 by default (qh3).
+    Prefer HTTP/1.1/2 by recreating the session with ``disable_http3=True``,
+    or by flipping adapter flags when recreation is unavailable.
+
+    Returns a short mode string for tests: ``niquests_recreated``,
+    ``flags_updated``, or ``noop``.
+    """
+    session = getattr(client, "session", None)
+    if session is None:
+        return "noop"
+
+    try:
+        from caldav.lib import http_sync
+    except Exception:
+        http_sync = None
+
+    if http_sync is not None and getattr(http_sync, "USE_NIQUESTS", False):
+        multiplexed = bool(getattr(session, "multiplexed", False))
+        new_session = None
+        try:
+            new_session = http_sync.requests.Session(multiplexed=multiplexed, disable_http3=True)
+        except TypeError:
+            try:
+                new_session = http_sync.requests.Session(disable_http3=True)
+            except TypeError:
+                new_session = None
+        if new_session is not None:
+            for attr in ("auth", "verify", "cert", "proxies", "headers", "cookies"):
+                if hasattr(session, attr):
+                    try:
+                        setattr(new_session, attr, getattr(session, attr))
+                    except Exception:
+                        pass
+            client.session = new_session
+            return "niquests_recreated"
+
+    updated = _disable_http3_on_session(session)
+    return "flags_updated" if updated else "noop"
+
+
+def _disable_http3_on_session(session: Any) -> bool:
+    updated = False
+    if hasattr(session, "_disable_http3"):
+        session._disable_http3 = True
+        updated = True
+    adapters = getattr(session, "adapters", None)
+    values = getattr(adapters, "values", None)
+    if callable(values):
+        for adapter in values():
+            if hasattr(adapter, "_disable_http3"):
+                adapter._disable_http3 = True
+                updated = True
+    cache = getattr(session, "quic_cache_layer", None)
+    clear = getattr(cache, "clear", None)
+    if callable(clear):
+        try:
+            clear()
+        except Exception:
+            pass
+    return updated
+
+
 def _dav_client(apple_id: str, app_password: str, calendar_href: str | None = None):
     from caldav import DAVClient
 
     client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
+    configure_caldav_http_session(client)
     if calendar_href:
         align_client_to_calendar_href(client, calendar_href)
     return client
