@@ -3,9 +3,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from icalendar import Calendar, Event, vDDDTypes
 
+from calbridge.mapper import DEFAULT_EVENT_TIMEZONE
 from calbridge.models import NormalizedEvent
 
 
@@ -74,5 +76,6 @@ def _unwrap(value: Any) -> datetime | date | None:
     if isinstance(value, vDDDTypes):
         value = value.dt
     if isinstance(value, datetime) and value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
+        # Floating iCloud times: treat as Steve's local zone, not UTC.
+        return value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
     return value

@@ -1,6 +1,15 @@
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
-from calbridge.mapper import event_hash, google_to_normalized, newer, normalized_to_google
+from calbridge.mapper import (
+    DEFAULT_EVENT_TIMEZONE,
+    event_hash,
+    event_timezone_name,
+    google_timed_block,
+    google_to_normalized,
+    newer,
+    normalized_to_google,
+)
 from calbridge.models import NormalizedEvent
 
 
@@ -31,10 +40,13 @@ def test_google_round_trip_timed():
     event = _timed()
     body = normalized_to_google(event)
     assert body["extendedProperties"]["private"]["appleUid"] == "uid-1"
+    assert body["start"]["timeZone"] == DEFAULT_EVENT_TIMEZONE
+    assert body["end"]["timeZone"] == DEFAULT_EVENT_TIMEZONE
+    assert "dateTime" in body["start"]
     restored = google_to_normalized(body | {"id": "g1", "etag": '"g"', "updated": "2026-11-28T08:00:00Z"}, event.calendar_href)
     assert restored.summary == "Standup"
     assert restored.all_day is False
-    assert restored.start == event.start
+    assert restored.start == event.start.astimezone(ZoneInfo(DEFAULT_EVENT_TIMEZONE))
 
 
 def test_all_day_uses_date_fields():
@@ -65,3 +77,27 @@ def test_newer_prefers_later_timestamp():
     assert newer(later, earlier) is True
     assert newer(earlier, later) is False
     assert newer(None, later) is False
+
+
+def test_timed_google_body_includes_explicit_timezone():
+    event = _timed()
+    body = normalized_to_google(event)
+    assert body["start"] == google_timed_block(event.start, DEFAULT_EVENT_TIMEZONE)
+    assert "timeZone" in body["start"]
+    assert body["start"]["timeZone"] == "Europe/Jersey"
+
+
+def test_zoneinfo_key_is_preserved_for_google_writes():
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=ZoneInfo("America/New_York"))
+    assert event_timezone_name(start) == "America/New_York"
+    block = google_timed_block(start)
+    assert block["timeZone"] == "America/New_York"
+    assert block["dateTime"].startswith("2026-06-01T10:00:00")
+
+
+def test_naive_datetime_defaults_to_europe_jersey():
+    naive = datetime(2026, 3, 1, 15, 30)
+    assert event_timezone_name(naive) == "Europe/Jersey"
+    block = google_timed_block(naive)
+    assert block["timeZone"] == "Europe/Jersey"
+    assert block["dateTime"].startswith("2026-03-01T15:30:00")
