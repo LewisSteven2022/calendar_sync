@@ -125,12 +125,27 @@ After the first production URL is known:
 2. Set Fly `APP_URL` to the same URL: `fly secrets set APP_URL=https://<project>.vercel.app`
 3. In Google Cloud Console → OAuth client → add redirect URI `https://<project>.vercel.app/api/google/callback`
 
-### C. Smoke checklist
+### C. Current personal deploy (v1)
 
-- [ ] `curl https://daybridge-worker.fly.dev/health` → `{"ok":"true"}`
-- [ ] Open the Vercel URL → signup/login loads
+| Service | URL |
+| --- | --- |
+| Web | https://daybridge-ashy.vercel.app |
+| Worker | https://daybridge-worker.fly.dev |
+
+Google OAuth production redirect to add in Google Cloud Console:
+
+`https://daybridge-ashy.vercel.app/api/google/callback`
+
+(Keep `http://localhost:3000/api/google/callback` for local.)
+
+If the site asks for a Vercel login before Daybridge signup, turn off **Deployment Protection** for the `daybridge` project (Vercel → Project → Settings → Deployment Protection) or approve yourself as a visitor.
+
+### D. Smoke checklist
+
+- [x] `curl https://daybridge-worker.fly.dev/health` → `{"ok":"true"}`
+- [x] `https://daybridge-ashy.vercel.app` returns HTTP 200
 - [ ] Google redirect URI includes the Vercel callback (testing-mode test users only)
-- [ ] Local `pytest` still passes in `apps/worker`
+- [x] Local `pytest` still passes in `apps/worker`
 
 Live calendar sync on the deployed stack still requires your iCloud app-specific password and a Google test-user account after the redirect URI is updated.
 
