@@ -157,7 +157,7 @@ export function OnboardingWizard({
           </p>
           <ul className="mt-6 flex flex-col gap-3">
             {calendars.map((calendar) => (
-              <li key={calendar.href} className="flex items-start justify-between gap-4 rounded-lg border border-line/75 bg-black/20 p-3">
+              <li key={calendar.href} className="flex items-start justify-between gap-4 rounded-lg border border-line/75 bg-surface-elevated p-3">
                 <label className="flex items-start gap-3">
                   <input
                     type="checkbox"
