@@ -73,7 +73,7 @@ export function DashboardClient({
             <li key={calendar.href} className="flex justify-between py-3 text-sm">
               <span>
                 {calendar.display_name}
-                {calendar.is_default ? " · Gmail-created events" : ""}
+                {calendar.is_default ? " · Default Google Calendar" : ""}
               </span>
               <span className="text-muted">
                 {calendar.enabled ? "On" : "Off"} · {calendar.writable ? "writable" : "read-only"}

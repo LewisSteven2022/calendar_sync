@@ -93,7 +93,7 @@ export function OnboardingWizard({
         <section className="rounded-xl border border-line/90 bg-surface-soft/65 p-6">
           <h2 className="display text-3xl">Connect Gmail</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
-            Daybridge writes Apple meetings onto your primary Google calendar.
+            Daybridge writes Apple meetings onto your Default Google Calendar.
           </p>
           <a
             href="/api/google/start"
@@ -185,7 +185,7 @@ export function OnboardingWizard({
                       checked={defaultHref === calendar.href}
                       onChange={() => setDefaultHref(calendar.href)}
                     />{" "}
-                    Gmail-created events
+                    Default Google Calendar
                   </label>
                 ) : null}
               </li>
