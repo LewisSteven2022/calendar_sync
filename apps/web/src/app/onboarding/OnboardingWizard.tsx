@@ -108,19 +108,22 @@ export function OnboardingWizard({
         <section className="rounded-xl border border-line/90 bg-surface-soft/65 p-6">
           <h2 className="display text-3xl">Connect iCloud</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted sm:text-base">
-            Google is connected{googleEmail ? ` as ${googleEmail}` : ""}. Apple does not
-            allow Sign in with Apple for Calendar, so you need an app-specific password.
+            Google is connected{googleEmail ? ` as ${googleEmail}` : ""}. Create an
+            Apple app-specific password, then paste it here.
           </p>
-          <ol className="mt-4 list-decimal space-y-2 pl-5 text-sm text-muted">
-            <li>
-              Open{" "}
-              <a className="text-signal underline" href="https://account.apple.com" target="_blank" rel="noreferrer">
-                account.apple.com
-              </a>
-            </li>
-            <li>Sign-In and Security → App-Specific Passwords</li>
-            <li>Generate one named Daybridge, then paste it below</li>
-          </ol>
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+            <a
+              className="btn-secondary inline-block px-4 py-2.5 text-sm font-medium text-center"
+              href="https://account.apple.com/sign-in"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open Apple sign-in
+            </a>
+            <p className="text-xs text-muted">
+              After sign-in: Sign-In and Security → App-Specific Passwords
+            </p>
+          </div>
           <form onSubmit={discover} className="mt-6 flex flex-col gap-3">
             <input
               type="email"
