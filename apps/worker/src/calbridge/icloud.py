@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
-from caldav import DAVClient
 from caldav.lib.error import AuthorizationError, DAVError
+from caldav.lib.url import URL
 
 from calbridge.ics import ics_to_normalized, normalized_to_ics
 from calbridge.models import NormalizedEvent
@@ -15,9 +16,45 @@ class ICloudError(Exception):
     pass
 
 
+def resolve_calendar_client_url(client_url: URL, calendar_href: str) -> URL:
+    """Return a client root that can join ``calendar_href``.
+
+    iCloud discovery uses ``caldav.icloud.com``, but calendar hrefs are absolute
+    URLs on a per-account partition host (``pNNN-caldav.icloud.com``). CalDAV's
+    AbsoluteURL.join raises when those hosts differ unless the client root is
+    relocated onto the partition host first.
+    """
+    href = URL.objectify(calendar_href)
+    if not href.hostname:
+        return client_url
+    same_host = href.hostname == client_url.hostname
+    same_port = (not href.port and not client_url.port) or href.port == client_url.port
+    if same_host and same_port:
+        return client_url
+    origin = f"{href.scheme or 'https'}://{href.netloc}/"
+    return client_url.relocate(origin)
+
+
+def align_client_to_calendar_href(client: Any, calendar_href: str) -> None:
+    """Relocate ``client.url`` onto the calendar href's host when hosts differ."""
+    root = getattr(client, "url", None)
+    if root is None:
+        return
+    client.url = resolve_calendar_client_url(root, calendar_href)
+
+
+def _dav_client(apple_id: str, app_password: str, calendar_href: str | None = None):
+    from caldav import DAVClient
+
+    client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
+    if calendar_href:
+        align_client_to_calendar_href(client, calendar_href)
+    return client
+
+
 def discover_calendars(apple_id: str, app_password: str) -> list[dict]:
     try:
-        client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
+        client = _dav_client(apple_id, app_password)
         principal = client.principal()
         calendars = principal.calendars()
     except AuthorizationError as exc:
@@ -51,10 +88,11 @@ def list_events(
 ) -> list[NormalizedEvent]:
     start = window_start or datetime.now(timezone.utc) - timedelta(days=90)
     end = window_end or datetime.now(timezone.utc) + timedelta(days=548)
-    client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
     events: list[NormalizedEvent] = []
     for meta in calendars:
-        calendar = client.calendar(url=meta["href"])
+        href = meta["href"]
+        client = _dav_client(apple_id, app_password, href)
+        calendar = client.calendar(url=href)
         try:
             results = calendar.search(start=start, end=end, event=True, expand=False)
         except Exception:
@@ -68,14 +106,14 @@ def list_events(
                 etag = str(item.icalendar_instance.get("etag") or "") or None
             except Exception:
                 etag = None
-            parsed = ics_to_normalized(raw, meta["href"], etag, bool(meta.get("writable", True)))
+            parsed = ics_to_normalized(raw, href, etag, bool(meta.get("writable", True)))
             if parsed:
                 events.append(parsed)
     return events
 
 
 def put_event(apple_id: str, app_password: str, calendar_href: str, event: NormalizedEvent) -> str:
-    client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
+    client = _dav_client(apple_id, app_password, calendar_href)
     calendar = client.calendar(url=calendar_href)
     ics = normalized_to_ics(event)
     saved = calendar.save_event(ics)
@@ -83,7 +121,7 @@ def put_event(apple_id: str, app_password: str, calendar_href: str, event: Norma
 
 
 def delete_event(apple_id: str, app_password: str, calendar_href: str, uid: str) -> None:
-    client = DAVClient(url=ICLOUD_URL, username=apple_id, password=app_password)
+    client = _dav_client(apple_id, app_password, calendar_href)
     calendar = client.calendar(url=calendar_href)
     for item in calendar.events():
         raw = item.data or ""

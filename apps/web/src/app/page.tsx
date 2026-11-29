@@ -32,7 +32,7 @@ export default function Home() {
               </li>
               <li className="rounded-xl border border-line/80 bg-surface-elevated p-3">
                 <p className="font-medium">Client kickoff</p>
-                <p className="mt-1 text-xs text-muted">Written to primary Google calendar</p>
+                <p className="mt-1 text-xs text-muted">Written to Default Google Calendar</p>
               </li>
               <li className="rounded-xl border border-line/80 bg-surface-elevated p-3">
                 <p className="font-medium">Travel day</p>
