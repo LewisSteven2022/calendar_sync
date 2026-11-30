@@ -39,22 +39,23 @@ def apply_actions(
                 ),
             )
         elif action.type == "update_google" and action.event and action.mapping:
-            updated = google_cal.update_event(
+            _update_or_recreate_google(
+                store,
+                user_id,
+                action,
                 google_refresh,
                 google_client_id,
                 google_client_secret,
-                action.mapping.google_event_id,
-                action.event,
             )
-            action.mapping.google_etag = updated.get("etag")
-            action.mapping.apple_etag = action.event.etag
-            action.mapping.last_written_hash = event_hash(action.event)
-            action.mapping.generation += 1
-            store.upsert_mapping(user_id, action.mapping)
         elif action.type == "delete_google":
             google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
             if google_id:
-                google_cal.delete_event(google_refresh, google_client_id, google_client_secret, google_id)
+                try:
+                    google_cal.delete_event(google_refresh, google_client_id, google_client_secret, google_id)
+                except Exception as exc:
+                    # Already gone on Google — drop the mapping anyway.
+                    if not google_cal.is_resource_gone(exc):
+                        raise
             if action.mapping:
                 store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
         elif action.type == "create_apple" and action.event:
@@ -96,6 +97,48 @@ def apply_actions(
             store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
     store.mark_sync(user_id)
     return counts
+
+
+def _update_or_recreate_google(
+    store: Store,
+    user_id: str,
+    action: SyncAction,
+    google_refresh: str,
+    google_client_id: str,
+    google_client_secret: str,
+) -> None:
+    """Patch Google; if the mapped event was deleted (410/404), create a replacement."""
+    assert action.event is not None and action.mapping is not None
+    try:
+        updated = google_cal.update_event(
+            google_refresh,
+            google_client_id,
+            google_client_secret,
+            action.mapping.google_event_id,
+            action.event,
+        )
+    except Exception as exc:
+        if not google_cal.is_resource_gone(exc):
+            raise
+        created = google_cal.create_event(
+            google_refresh,
+            google_client_id,
+            google_client_secret,
+            action.event,
+        )
+        action.mapping.google_event_id = created["id"]
+        action.mapping.google_etag = created.get("etag")
+        action.mapping.apple_etag = action.event.etag
+        action.mapping.last_written_hash = event_hash(action.event)
+        action.mapping.generation += 1
+        store.upsert_mapping(user_id, action.mapping)
+        return
+
+    action.mapping.google_etag = updated.get("etag")
+    action.mapping.apple_etag = action.event.etag
+    action.mapping.last_written_hash = event_hash(action.event)
+    action.mapping.generation += 1
+    store.upsert_mapping(user_id, action.mapping)
 
 
 def run_user_sync(store: Store, user_id: str, google_client_id: str, google_client_secret: str) -> dict:
