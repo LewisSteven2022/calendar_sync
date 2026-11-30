@@ -138,3 +138,67 @@ def test_unmapped_google_event_creates_on_default_icloud():
     assert actions[0].type == "create_apple"
     assert actions[0].event is not None
     assert actions[0].event.calendar_href == CAL
+
+
+def test_unmapped_apple_adopts_existing_google_by_apple_uid():
+    """If a Google copy already carries private appleUid, update it — do not insert another."""
+    apple = _apple(uid="amex-1", summary="Amex payments due", all_day=True)
+    google = _google(
+        uid="amex-1",
+        google_event_id="g-orphan-1",
+        summary="Amex payments due",
+        all_day=True,
+        etag='"google-orphan"',
+    )
+    actions = reconcile([apple], [google], [], CAL, {CAL})
+    assert len(actions) == 1
+    assert actions[0].type == "update_google"
+    assert actions[0].reason == "adopt_existing_google"
+    assert actions[0].mapping is not None
+    assert actions[0].mapping.google_event_id == "g-orphan-1"
+
+
+def test_google_missing_adopts_sibling_copy_instead_of_recreate():
+    """Mapped Google id gone from the list, but another copy with the same appleUid exists."""
+    apple = _apple(uid="amex-1", summary="Amex payments due", all_day=True)
+    sibling = _google(
+        uid="amex-1",
+        google_event_id="g-sibling",
+        summary="Amex payments due",
+        all_day=True,
+        etag='"google-sibling"',
+    )
+    mapping = EventMapping(
+        apple_uid="amex-1",
+        apple_calendar_href=CAL,
+        google_event_id="g-deleted",
+        apple_etag='"apple-1"',
+        google_etag='"google-old"',
+        origin="apple",
+        generation=2,
+        last_written_hash="old",
+    )
+    actions = reconcile([apple], [sibling], [mapping], CAL, {CAL})
+    assert len(actions) == 1
+    assert actions[0].type == "update_google"
+    assert actions[0].reason == "google_missing_adopt"
+    assert actions[0].mapping is not None
+    assert actions[0].mapping.google_event_id == "g-sibling"
+    assert actions[0].mapping.generation == 2
+
+
+def test_google_missing_recreate_when_no_sibling():
+    apple = _apple(uid="amex-1")
+    mapping = EventMapping(
+        apple_uid="amex-1",
+        apple_calendar_href=CAL,
+        google_event_id="g-deleted",
+        apple_etag='"apple-1"',
+        google_etag='"google-old"',
+        origin="apple",
+        generation=1,
+        last_written_hash="old",
+    )
+    actions = reconcile([apple], [], [mapping], CAL, {CAL})
+    assert [a.type for a in actions] == ["create_google"]
+    assert actions[0].reason == "google_missing_recreate"
