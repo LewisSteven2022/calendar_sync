@@ -24,6 +24,7 @@ def apply_actions(
         counts[action.type] = counts.get(action.type, 0) + 1
         if action.type == "create_google" and action.event:
             created = google_cal.create_event(google_refresh, google_client_id, google_client_secret, action.event)
+            generation = (action.mapping.generation + 1) if action.mapping else 1
             store.upsert_mapping(
                 user_id,
                 EventMapping(
@@ -33,7 +34,7 @@ def apply_actions(
                     apple_etag=action.event.etag,
                     google_etag=created.get("etag"),
                     origin="apple",
-                    generation=(action.mapping.generation + 1) if action.mapping else 1,
+                    generation=generation,
                     last_written_hash=event_hash(action.event),
                 ),
             )

@@ -15,6 +15,16 @@ def reconcile(
     maps_by_google = {m.google_event_id: m for m in mappings}
     apple_by_key = {(e.uid, e.calendar_href): e for e in apple_events}
     google_by_id = {e.google_event_id: e for e in google_events if e.google_event_id}
+    # Google events stamped with private appleUid surface that as NormalizedEvent.uid.
+    # Prefer the mapped google id when several copies share the same Apple UID.
+    google_by_apple_uid: dict[str, NormalizedEvent] = {}
+    for event in google_events:
+        if not event.google_event_id or event.uid.startswith("google:"):
+            continue
+        existing = google_by_apple_uid.get(event.uid)
+        mapped = maps_by_google.get(event.google_event_id)
+        if existing is None or (mapped and mapped.apple_uid == event.uid):
+            google_by_apple_uid[event.uid] = event
 
     actions: list[SyncAction] = []
     seen_google: set[str] = set()
@@ -23,6 +33,12 @@ def reconcile(
         key = (event.uid, event.calendar_href)
         mapping = maps_by_uid.get(key)
         if mapping is None:
+            adopted = _adopt_google(event, google_by_apple_uid.get(event.uid))
+            if adopted is not None:
+                actions.append(adopted)
+                if adopted.mapping:
+                    seen_google.add(adopted.mapping.google_event_id)
+                continue
             actions.append(
                 SyncAction(
                     type="create_google",
@@ -34,6 +50,17 @@ def reconcile(
             continue
         google_event = google_by_id.get(mapping.google_event_id)
         if google_event is None:
+            adopted = _adopt_google(
+                event,
+                google_by_apple_uid.get(event.uid),
+                mapping=mapping,
+                reason="google_missing_adopt",
+            )
+            if adopted is not None:
+                actions.append(adopted)
+                if adopted.mapping:
+                    seen_google.add(adopted.mapping.google_event_id)
+                continue
             actions.append(
                 SyncAction(
                     type="create_google",
@@ -143,6 +170,45 @@ def reconcile(
             )
 
     return _dedupe(actions)
+
+
+def _adopt_google(
+    apple_event: NormalizedEvent,
+    google_event: NormalizedEvent | None,
+    *,
+    mapping: EventMapping | None = None,
+    reason: str = "adopt_existing_google",
+) -> SyncAction | None:
+    """Reuse an existing Google event stamped with this Apple UID instead of inserting another copy."""
+    if google_event is None or not google_event.google_event_id:
+        return None
+    link = mapping or EventMapping(
+        apple_uid=apple_event.uid,
+        apple_calendar_href=apple_event.calendar_href,
+        google_event_id=google_event.google_event_id,
+        apple_etag=apple_event.etag,
+        google_etag=google_event.etag,
+        origin="apple",
+        generation=1,
+        last_written_hash=None,
+    )
+    if mapping is not None and mapping.google_event_id != google_event.google_event_id:
+        link = EventMapping(
+            apple_uid=mapping.apple_uid,
+            apple_calendar_href=mapping.apple_calendar_href,
+            google_event_id=google_event.google_event_id,
+            apple_etag=mapping.apple_etag,
+            google_etag=google_event.etag,
+            origin=mapping.origin,
+            generation=mapping.generation,
+            last_written_hash=mapping.last_written_hash,
+        )
+    return SyncAction(
+        type="update_google",
+        event=apple_event,
+        mapping=link,
+        reason=reason,
+    )
 
 
 def _google_changed(mapping: EventMapping, google_event: NormalizedEvent) -> bool:

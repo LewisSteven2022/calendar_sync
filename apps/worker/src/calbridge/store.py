@@ -85,21 +85,37 @@ class Store:
         return result.data or []
 
     def list_mappings(self, user_id: str) -> list[EventMapping]:
-        result = self.client.table("event_map").select("*").eq("user_id", user_id).execute()
+        # PostgREST/Supabase defaults to max 1000 rows per response. Steve's
+        # production map is already 3k+; truncating makes reconcile treat the
+        # rest as new_apple_event and create_google every tick → stacked copies.
+        page_size = 1000
+        offset = 0
         out: list[EventMapping] = []
-        for row in result.data or []:
-            out.append(
-                EventMapping(
-                    apple_uid=row["apple_uid"],
-                    apple_calendar_href=row["apple_calendar_href"],
-                    google_event_id=row["google_event_id"],
-                    apple_etag=row.get("apple_etag"),
-                    google_etag=row.get("google_etag"),
-                    origin=row["origin"],
-                    generation=row.get("generation") or 1,
-                    last_written_hash=row.get("last_written_hash"),
-                )
+        while True:
+            result = (
+                self.client.table("event_map")
+                .select("*")
+                .eq("user_id", user_id)
+                .range(offset, offset + page_size - 1)
+                .execute()
             )
+            rows = result.data or []
+            for row in rows:
+                out.append(
+                    EventMapping(
+                        apple_uid=row["apple_uid"],
+                        apple_calendar_href=row["apple_calendar_href"],
+                        google_event_id=row["google_event_id"],
+                        apple_etag=row.get("apple_etag"),
+                        google_etag=row.get("google_etag"),
+                        origin=row["origin"],
+                        generation=row.get("generation") or 1,
+                        last_written_hash=row.get("last_written_hash"),
+                    )
+                )
+            if len(rows) < page_size:
+                break
+            offset += page_size
         return out
 
     def upsert_mapping(self, user_id: str, mapping: EventMapping) -> None:
