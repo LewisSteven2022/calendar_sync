@@ -12,6 +12,17 @@ from calbridge.models import NormalizedEvent
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 
 
+def is_resource_gone(exc: BaseException) -> bool:
+    """True when Google says the calendar event was already deleted (404/410)."""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "resp", None), "status", None)
+    try:
+        return int(status or 0) in {404, 410}
+    except (TypeError, ValueError):
+        return False
+
+
 def _service(refresh_token: str, client_id: str, client_secret: str):
     creds = Credentials(
         token=None,
