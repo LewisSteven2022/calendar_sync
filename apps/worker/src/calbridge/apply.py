@@ -19,11 +19,28 @@ def apply_actions(
     google_client_id: str,
     google_client_secret: str,
 ) -> dict[str, int]:
-    counts = {"create_google": 0, "update_google": 0, "delete_google": 0, "create_apple": 0, "update_apple": 0, "delete_apple": 0}
+    counts = {
+        "create_google": 0,
+        "update_google": 0,
+        "delete_google": 0,
+        "create_apple": 0,
+        "update_apple": 0,
+        "delete_apple": 0,
+        "skipped_google": 0,
+    }
     for action in actions:
         counts[action.type] = counts.get(action.type, 0) + 1
         if action.type == "create_google" and action.event:
-            created = google_cal.create_event(google_refresh, google_client_id, google_client_secret, action.event)
+            try:
+                created = google_cal.create_event(
+                    google_refresh, google_client_id, google_client_secret, action.event
+                )
+            except Exception as exc:
+                if google_cal.is_nonfatal_google_write_error(exc):
+                    counts["skipped_google"] += 1
+                    print(f"worker: skip create_google for {action.event.uid}: {exc}")
+                    continue
+                raise
             generation = (action.mapping.generation + 1) if action.mapping else 1
             store.upsert_mapping(
                 user_id,
@@ -39,14 +56,29 @@ def apply_actions(
                 ),
             )
         elif action.type == "update_google" and action.event and action.mapping:
-            _update_or_recreate_google(
-                store,
-                user_id,
-                action,
-                google_refresh,
-                google_client_id,
-                google_client_secret,
-            )
+            try:
+                _update_or_recreate_google(
+                    store,
+                    user_id,
+                    action,
+                    google_refresh,
+                    google_client_id,
+                    google_client_secret,
+                )
+            except Exception as exc:
+                if google_cal.is_nonfatal_google_write_error(exc):
+                    counts["skipped_google"] += 1
+                    print(
+                        f"worker: skip update_google for {action.mapping.google_event_id}: {exc}"
+                    )
+                    # Drop bad links (e.g. birthday mapped into Daybridge) so sync can proceed.
+                    store.delete_mapping(
+                        user_id,
+                        action.mapping.apple_uid,
+                        action.mapping.apple_calendar_href,
+                    )
+                    continue
+                raise
         elif action.type == "delete_google":
             google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
             if google_id:
@@ -118,6 +150,8 @@ def _update_or_recreate_google(
             action.event,
         )
     except Exception as exc:
+        if google_cal.is_nonfatal_google_write_error(exc):
+            raise
         if not google_cal.is_resource_gone(exc):
             raise
         created = google_cal.create_event(
