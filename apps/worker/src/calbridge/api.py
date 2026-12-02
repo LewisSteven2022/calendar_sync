@@ -58,7 +58,9 @@ async def _loop() -> None:
             store = _store()
             for user_id in store.active_user_ids():
                 try:
-                    run_user_sync(
+                    # Offload blocking CalDAV/Google I/O so /health keeps answering.
+                    await asyncio.to_thread(
+                        run_user_sync,
                         store,
                         user_id,
                         settings.google_client_id,
@@ -119,10 +121,17 @@ def save_calendars(body: SaveCalendarsBody, x_worker_secret: str | None = Header
 
 
 @app.post("/sync")
-def sync_one(body: SyncBody, x_worker_secret: str | None = Header(default=None)) -> dict:
+async def sync_one(body: SyncBody, x_worker_secret: str | None = Header(default=None)) -> dict:
+    """Run one-user sync off the event loop so /health stays responsive."""
     _auth(x_worker_secret)
     try:
-        return run_user_sync(_store(), body.user_id, settings.google_client_id, settings.google_client_secret)
+        return await asyncio.to_thread(
+            run_user_sync,
+            _store(),
+            body.user_id,
+            settings.google_client_id,
+            settings.google_client_secret,
+        )
     except Exception as exc:
         _store().mark_sync(body.user_id, error=str(exc))
         raise HTTPException(status_code=500, detail=str(exc)) from exc

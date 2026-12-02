@@ -59,20 +59,28 @@ export function OnboardingWizard({
     event.preventDefault();
     setPending(true);
     setError(null);
-    const response = await fetch("/api/icloud/calendars", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ calendars, default_href: defaultHref }),
-    });
-    const data = await response.json();
-    setPending(false);
-    if (!response.ok) {
-      setError(data.error ?? "Could not save calendars");
-      return;
+    try {
+      const response = await fetch("/api/icloud/calendars", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ calendars, default_href: defaultHref }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setError(data.error ?? "Could not save calendars");
+        return;
+      }
+      // Kick sync in the background. Awaiting the full first sync freezes the
+      // button (and can time out on Vercel) while the worker copies hundreds of
+      // events; the worker loop also picks up status=active within ~60s.
+      void fetch("/api/sync", { method: "POST" }).catch(() => undefined);
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not finish onboarding");
+    } finally {
+      setPending(false);
     }
-    await fetch("/api/sync", { method: "POST" });
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (

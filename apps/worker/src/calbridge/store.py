@@ -152,5 +152,11 @@ class Store:
         self.client.table("connections").update(fields).eq("user_id", user_id).execute()
 
     def active_user_ids(self) -> list[str]:
-        result = self.client.table("connections").select("user_id").eq("status", "active").execute()
+        # Keep retrying users stuck in status=error (e.g. transient Google rate limits).
+        result = (
+            self.client.table("connections")
+            .select("user_id,status")
+            .in_("status", ["active", "error"])
+            .execute()
+        )
         return [row["user_id"] for row in (result.data or [])]
