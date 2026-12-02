@@ -9,6 +9,7 @@ from typing import Any
 from calbridge.apply import run_user_sync
 from calbridge.queue import JobQueue, SyncJob
 from calbridge.store import Store
+from calbridge.watches import ensure_google_watch, renew_due_watches
 
 
 async def process_job(
@@ -18,6 +19,7 @@ async def process_job(
     *,
     google_client_id: str,
     google_client_secret: str,
+    webhook_url: str = "",
 ) -> dict[str, Any]:
     try:
         result = await asyncio.to_thread(
@@ -39,6 +41,21 @@ async def process_job(
             )
             return result
         await asyncio.to_thread(queue.complete, job.id, ok=True, result=result)
+        # Ensure push channel after successful sync when webhook URL is configured.
+        if webhook_url and job.reason in {"onboarding", "manual", "schedule", "google_push"}:
+            row = await asyncio.to_thread(store.get_connection, job.user_id)
+            if not row or not row.get("google_watch_channel_id") or job.reason == "onboarding":
+                try:
+                    await asyncio.to_thread(
+                        ensure_google_watch,
+                        store,
+                        job.user_id,
+                        google_client_id=google_client_id,
+                        google_client_secret=google_client_secret,
+                        webhook_url=webhook_url,
+                    )
+                except Exception as exc:
+                    print(f"worker: ensure google watch failed for {job.user_id}: {exc}")
         return result
     except Exception as exc:
         err = str(exc)[:1000]
@@ -63,10 +80,21 @@ async def queue_tick(
     google_client_secret: str,
     concurrency: int,
     enqueue_limit: int = 100,
+    webhook_url: str = "",
 ) -> dict[str, int]:
     """One scheduler/claimer cycle suitable for ~100 users."""
     stale = await asyncio.to_thread(queue.requeue_stale, 900)
     due = await asyncio.to_thread(queue.enqueue_due_users, enqueue_limit)
+    watches = 0
+    if webhook_url:
+        watches = await asyncio.to_thread(
+            renew_due_watches,
+            store,
+            google_client_id=google_client_id,
+            google_client_secret=google_client_secret,
+            webhook_url=webhook_url,
+            limit=10,
+        )
     jobs = await asyncio.to_thread(queue.claim, max(concurrency, 1))
     ok = failed = skipped = 0
     if jobs:
@@ -78,6 +106,7 @@ async def queue_tick(
                     job,
                     google_client_id=google_client_id,
                     google_client_secret=google_client_secret,
+                    webhook_url=webhook_url,
                 )
                 for job in jobs
             ],
@@ -93,6 +122,7 @@ async def queue_tick(
     return {
         "stale_requeued": stale,
         "due_enqueued": due,
+        "watches_renewed": watches,
         "claimed": len(jobs),
         "ok": ok,
         "failed": failed,

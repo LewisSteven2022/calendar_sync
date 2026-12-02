@@ -82,8 +82,9 @@ async def _loop() -> None:
                 google_client_id=settings.google_client_id,
                 google_client_secret=settings.google_client_secret,
                 concurrency=concurrency,
+                webhook_url=settings.worker_public_url or "",
             )
-            if stats.get("claimed") or stats.get("due_enqueued"):
+            if stats.get("claimed") or stats.get("due_enqueued") or stats.get("watches_renewed"):
                 print(f"worker: queue tick {stats}")
         except Exception as exc:
             print(f"worker: queue tick failed: {exc}")
