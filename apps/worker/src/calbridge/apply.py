@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -7,6 +8,20 @@ from calbridge import google_cal, icloud
 from calbridge.mapper import event_hash
 from calbridge.models import EventMapping, NormalizedEvent, SyncAction
 from calbridge.store import Store
+
+# One sync at a time per user. Concurrent /sync + loop ticks both invent
+# create_google for the same Apple UID and stack duplicates on Google.
+_user_locks_guard = threading.Lock()
+_user_locks: dict[str, threading.Lock] = {}
+
+
+def _lock_for(user_id: str) -> threading.Lock:
+    with _user_locks_guard:
+        lock = _user_locks.get(user_id)
+        if lock is None:
+            lock = threading.Lock()
+            _user_locks[user_id] = lock
+        return lock
 
 
 def apply_actions(
@@ -142,25 +157,38 @@ def _update_or_recreate_google(
 
 
 def run_user_sync(store: Store, user_id: str, google_client_id: str, google_client_secret: str) -> dict:
-    apple_id, app_password = store.icloud_password(user_id)
-    google_refresh = store.google_refresh_token(user_id)
-    calendars = [c for c in store.list_calendars(user_id) if c.get("enabled")]
-    default_href = next((c["href"] for c in calendars if c.get("is_default")), calendars[0]["href"] if calendars else "")
-    writable = {c["href"] for c in calendars if c.get("writable")}
-    apple_events = icloud.list_events(apple_id, app_password, calendars)
-    google_events = google_cal.list_primary_events(google_refresh, google_client_id, google_client_secret)
-    mappings = store.list_mappings(user_id)
-    from calbridge.engine import reconcile
+    lock = _lock_for(user_id)
+    if not lock.acquire(blocking=False):
+        return {"status": "skipped", "reason": "sync_in_progress", "user_id": user_id}
+    try:
+        apple_id, app_password = store.icloud_password(user_id)
+        google_refresh = store.google_refresh_token(user_id)
+        calendars = [c for c in store.list_calendars(user_id) if c.get("enabled")]
+        default_href = next(
+            (c["href"] for c in calendars if c.get("is_default")),
+            calendars[0]["href"] if calendars else "",
+        )
+        writable = {c["href"] for c in calendars if c.get("writable")}
+        apple_events = icloud.list_events(apple_id, app_password, calendars)
+        google_events = google_cal.list_primary_events(google_refresh, google_client_id, google_client_secret)
+        mappings = store.list_mappings(user_id)
+        from calbridge.engine import reconcile
 
-    actions = reconcile(apple_events, google_events, mappings, default_href, writable)
-    counts = apply_actions(
-        store,
-        user_id,
-        actions,
-        apple_id,
-        app_password,
-        google_refresh,
-        google_client_id,
-        google_client_secret,
-    )
-    return {"actions": len(actions), "counts": counts, "synced_at": datetime.now(timezone.utc).isoformat()}
+        actions = reconcile(apple_events, google_events, mappings, default_href, writable)
+        counts = apply_actions(
+            store,
+            user_id,
+            actions,
+            apple_id,
+            app_password,
+            google_refresh,
+            google_client_id,
+            google_client_secret,
+        )
+        return {
+            "actions": len(actions),
+            "counts": counts,
+            "synced_at": datetime.now(timezone.utc).isoformat(),
+        }
+    finally:
+        lock.release()
