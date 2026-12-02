@@ -2,19 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from contextlib import asynccontextmanager
 from typing import Any
+from uuid import uuid4
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel
 
 from calbridge.apply import run_user_sync
 from calbridge.config import get_settings
 from calbridge.icloud import ICloudError, discover_calendars
+from calbridge.queue import JobQueue
+from calbridge.runtime import queue_tick
 from calbridge.store import Store
 
 settings = get_settings()
 _loop_started = False
+_worker_id = settings.worker_id or f"fly-{os.getenv('FLY_MACHINE_ID') or uuid4().hex[:10]}"
 
 
 def _store() -> Store:
@@ -23,6 +28,11 @@ def _store() -> Store:
     if not settings.app_encryption_key:
         raise HTTPException(status_code=500, detail="APP_ENCRYPTION_KEY is missing")
     return Store(settings.supabase_url, settings.supabase_service_role_key, settings.app_encryption_key)
+
+
+def _queue(store: Store | None = None) -> JobQueue:
+    store = store or _store()
+    return JobQueue(store.client, worker_id=_worker_id)
 
 
 def _auth(secret: str | None) -> None:
@@ -52,25 +62,32 @@ class SyncBody(BaseModel):
     user_id: str
 
 
+class EnqueueBody(BaseModel):
+    user_id: str
+    reason: str = "manual"
+    priority: int = 50
+
+
 async def _loop() -> None:
-    # Default 5 minutes; override with SYNC_INTERVAL_SECONDS if needed.
-    interval = max(60, int(settings.sync_interval_seconds or 300))
+    """Queue scheduler/claimer loop (replaces sync-all-users poll)."""
+    poll = max(5, int(settings.queue_poll_seconds or 15))
+    concurrency = max(1, int(settings.sync_concurrency or 4))
     while True:
         try:
             store = _store()
-            for user_id in store.active_user_ids():
-                try:
-                    run_user_sync(
-                        store,
-                        user_id,
-                        settings.google_client_id,
-                        settings.google_client_secret,
-                    )
-                except Exception as exc:
-                    store.mark_sync(user_id, error=str(exc))
+            queue = _queue(store)
+            stats = await queue_tick(
+                store,
+                queue,
+                google_client_id=settings.google_client_id,
+                google_client_secret=settings.google_client_secret,
+                concurrency=concurrency,
+            )
+            if stats.get("claimed") or stats.get("due_enqueued"):
+                print(f"worker: queue tick {stats}")
         except Exception as exc:
-            print(f"worker: sync loop tick failed: {exc}")
-        await asyncio.sleep(interval)
+            print(f"worker: queue tick failed: {exc}")
+        await asyncio.sleep(poll)
 
 
 @asynccontextmanager
@@ -92,7 +109,7 @@ app = FastAPI(title="Daybridge worker", lifespan=lifespan)
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"ok": "true"}
+    return {"ok": "true", "worker_id": _worker_id, "mode": "queue"}
 
 
 @app.post("/google")
@@ -116,18 +133,55 @@ def icloud_discover(body: DiscoverBody, x_worker_secret: str | None = Header(def
 @app.post("/icloud/calendars")
 def save_calendars(body: SaveCalendarsBody, x_worker_secret: str | None = Header(default=None)) -> dict[str, str]:
     _auth(x_worker_secret)
-    _store().replace_calendars(body.user_id, body.calendars, body.default_href)
-    return {"status": "active"}
+    store = _store()
+    store.replace_calendars(body.user_id, body.calendars, body.default_href)
+    job_id = _queue(store).enqueue(body.user_id, reason="onboarding", priority=10)
+    return {"status": "active", "job_id": job_id}
+
+
+@app.post("/enqueue")
+def enqueue_sync(body: EnqueueBody, x_worker_secret: str | None = Header(default=None)) -> dict[str, str]:
+    """Enqueue a per-user sync job (preferred web/dashboard path)."""
+    _auth(x_worker_secret)
+    reason = body.reason if body.reason in {"schedule", "manual", "google_push", "onboarding", "retry"} else "manual"
+    job_id = _queue().enqueue(body.user_id, reason=reason, priority=body.priority)
+    return {"status": "queued", "job_id": job_id}
 
 
 @app.post("/sync")
-def sync_one(body: SyncBody, x_worker_secret: str | None = Header(default=None)) -> dict:
+async def sync_one(body: SyncBody, x_worker_secret: str | None = Header(default=None)) -> dict:
+    """Legacy immediate sync. Prefer /enqueue for production paths."""
     _auth(x_worker_secret)
     try:
-        return run_user_sync(_store(), body.user_id, settings.google_client_id, settings.google_client_secret)
+        return await asyncio.to_thread(
+            run_user_sync,
+            _store(),
+            body.user_id,
+            settings.google_client_id,
+            settings.google_client_secret,
+        )
     except Exception as exc:
         _store().mark_sync(body.user_id, error=str(exc))
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/google/push")
+async def google_push(request: Request) -> dict[str, str]:
+    """Google Calendar push notification webhook (no worker secret; channel id authenticates)."""
+    channel_id = request.headers.get("X-Goog-Channel-ID") or ""
+    resource_state = (request.headers.get("X-Goog-Resource-State") or "").lower()
+    if not channel_id:
+        raise HTTPException(status_code=400, detail="Missing X-Goog-Channel-ID")
+    if resource_state == "sync":
+        # Initial verification handshake from Google.
+        return {"status": "ok"}
+    store = _store()
+    user_id = store.find_user_by_google_channel(channel_id)
+    if not user_id:
+        # Unknown/expired channel — acknowledge to stop retries.
+        return {"status": "ignored"}
+    job_id = _queue(store).enqueue(user_id, reason="google_push", priority=20)
+    return {"status": "queued", "job_id": job_id}
 
 
 @app.post("/run-loop")

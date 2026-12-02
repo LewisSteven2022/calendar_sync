@@ -4,7 +4,7 @@ primary_region = "lhr"
 [build]
   dockerfile = "Dockerfile"
 
-# Restart after crashes/OOM so the 5-minute sync loop keeps running.
+# Restart after crashes/OOM so the queue workers keep running.
 [[restart]]
   policy = "always"
   retries = 10
@@ -15,6 +15,7 @@ primary_region = "lhr"
   # "off" = never auto-stop idle Machines (required for background sync).
   auto_stop_machines = "off"
   auto_start_machines = true
+  # Keep 1 until cutover; raise to 2 when queue claim is live in production.
   min_machines_running = 1
 
   [[http_service.checks]]
