@@ -33,7 +33,9 @@ export function DashboardClient({
       setMessage(data.error ?? "Sync failed");
       return;
     }
-    setMessage(`Synced ${data.actions ?? 0} change(s).`);
+    setMessage(
+      data.job_id ? `Sync queued (${data.job_id})` : "Sync queued",
+    );
     router.refresh();
   }
 
