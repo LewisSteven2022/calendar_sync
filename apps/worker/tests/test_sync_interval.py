@@ -1,4 +1,4 @@
-"""Background loop should honor SYNC_INTERVAL_SECONDS (default 30 minutes)."""
+"""Background loop should honor SYNC_INTERVAL_SECONDS (default 5 minutes)."""
 
 from unittest.mock import AsyncMock, patch
 
@@ -11,24 +11,24 @@ async def test_loop_sleeps_configured_interval():
 
     settings = api_mod.settings
     with (
-        patch.object(settings, "sync_interval_seconds", 1800),
+        patch.object(settings, "sync_interval_seconds", 300),
         patch.object(api_mod, "_store") as store_factory,
         patch.object(api_mod.asyncio, "sleep", new_callable=AsyncMock) as sleep,
         patch.object(api_mod, "run_user_sync"),
     ):
         store_factory.return_value.active_user_ids.return_value = []
 
-        async def _stop_after_first_sleep(seconds: float):
-            assert seconds == 1800
-            raise asyncio_stop()
-
         class asyncio_stop(Exception):
             pass
+
+        async def _stop_after_first_sleep(seconds: float):
+            assert seconds == 300
+            raise asyncio_stop()
 
         sleep.side_effect = _stop_after_first_sleep
         with pytest.raises(asyncio_stop):
             await api_mod._loop()
-        sleep.assert_awaited_once_with(1800)
+        sleep.assert_awaited_once_with(300)
 
 
 @pytest.mark.asyncio

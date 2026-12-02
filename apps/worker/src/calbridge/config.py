@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8080
     # Background loop interval for checking Apple/Google for new or changed events.
-    sync_interval_seconds: int = 1800
+    sync_interval_seconds: int = 300
 
 
 def get_settings() -> Settings:
