@@ -4,7 +4,7 @@ primary_region = "lhr"
 [build]
   dockerfile = "Dockerfile"
 
-# Restart after crashes/OOM so the sync loop keeps running.
+# Restart after crashes/OOM so the 5-minute sync loop keeps running.
 [[restart]]
   policy = "always"
   retries = 10

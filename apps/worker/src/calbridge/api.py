@@ -53,8 +53,8 @@ class SyncBody(BaseModel):
 
 
 async def _loop() -> None:
-    # Default 30 minutes; override with SYNC_INTERVAL_SECONDS if needed.
-    interval = max(60, int(settings.sync_interval_seconds or 1800))
+    # Default 5 minutes; override with SYNC_INTERVAL_SECONDS if needed.
+    interval = max(60, int(settings.sync_interval_seconds or 300))
     while True:
         try:
             store = _store()
