@@ -53,6 +53,8 @@ class SyncBody(BaseModel):
 
 
 async def _loop() -> None:
+    # Default 30 minutes; override with SYNC_INTERVAL_SECONDS if needed.
+    interval = max(60, int(settings.sync_interval_seconds or 1800))
     while True:
         try:
             store = _store()
@@ -68,7 +70,7 @@ async def _loop() -> None:
                     store.mark_sync(user_id, error=str(exc))
         except Exception as exc:
             print(f"worker: sync loop tick failed: {exc}")
-        await asyncio.sleep(60)
+        await asyncio.sleep(interval)
 
 
 @asynccontextmanager
