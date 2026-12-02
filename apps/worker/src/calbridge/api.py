@@ -181,6 +181,21 @@ async def google_push(request: Request) -> dict[str, str]:
     if not user_id:
         # Unknown/expired channel — acknowledge to stop retries.
         return {"status": "ignored"}
+    # Debounce: ignore pushes that fire right after our own writes.
+    row = store.get_connection(user_id) or {}
+    if row.get("status") == "paused":
+        return {"status": "paused"}
+    last_sync = row.get("last_sync_at")
+    if last_sync:
+        from datetime import datetime, timezone
+
+        try:
+            ts = datetime.fromisoformat(str(last_sync).replace("Z", "+00:00"))
+            age = (datetime.now(timezone.utc) - ts).total_seconds()
+            if age < 90:
+                return {"status": "debounced"}
+        except ValueError:
+            pass
     job_id = _queue(store).enqueue(user_id, reason="google_push", priority=20)
     return {"status": "queued", "job_id": job_id}
 

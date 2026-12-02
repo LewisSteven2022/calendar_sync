@@ -10,7 +10,12 @@ def reconcile(
     mappings: list[EventMapping],
     default_calendar_href: str,
     writable_hrefs: set[str],
+    *,
+    tombstoned_apple_uids: set[str] | None = None,
+    tombstoned_google_ids: set[str] | None = None,
 ) -> list[SyncAction]:
+    blocked_apple = tombstoned_apple_uids or set()
+    blocked_google = tombstoned_google_ids or set()
     maps_by_uid = {(m.apple_uid, m.apple_calendar_href): m for m in mappings}
     maps_by_google = {m.google_event_id: m for m in mappings}
     apple_by_key = {(e.uid, e.calendar_href): e for e in apple_events}
@@ -31,6 +36,8 @@ def reconcile(
 
     for event in apple_events:
         key = (event.uid, event.calendar_href)
+        if event.uid in blocked_apple:
+            continue
         mapping = maps_by_uid.get(key)
         if mapping is None:
             adopted = _adopt_google(event, google_by_apple_uid.get(event.uid))
@@ -61,12 +68,18 @@ def reconcile(
                 if adopted.mapping:
                     seen_google.add(adopted.mapping.google_event_id)
                 continue
+            # Honor Google-side delete: mirror to Apple when writable, never recreate.
             actions.append(
                 SyncAction(
-                    type="create_google",
-                    event=event,
+                    type="delete_apple",
+                    event=None,
                     mapping=mapping,
-                    reason="google_missing_recreate",
+                    reason="google_deleted",
+                    extra={
+                        "apple_uid": mapping.apple_uid,
+                        "calendar_href": mapping.apple_calendar_href,
+                        "delete_remote": "1" if event.calendar_href in writable_hrefs else "0",
+                    },
                 )
             )
             continue
@@ -134,10 +147,14 @@ def reconcile(
         if google_writes_restricted(google_event):
             # Leave Google-native birthday/OOO/etc. on Google only.
             continue
+        if gid in blocked_google:
+            continue
         if google_event.uid.startswith("google:") or not maps_by_uid.get(
             (google_event.uid, google_event.calendar_href)
         ):
             if not default_calendar_href:
+                continue
+            if google_event.uid in blocked_apple:
                 continue
             actions.append(
                 SyncAction(

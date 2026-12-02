@@ -146,6 +146,41 @@ class Store:
             "apple_calendar_href", calendar_href
         ).execute()
 
+    def add_tombstone(
+        self,
+        user_id: str,
+        *,
+        apple_uid: str | None = None,
+        google_event_id: str | None = None,
+    ) -> None:
+        """Remember intentional deletes so sync does not resurrect them."""
+        if not apple_uid and not google_event_id:
+            return
+        self.client.table("tombstones").insert(
+            {
+                "user_id": user_id,
+                "apple_uid": apple_uid,
+                "google_event_id": google_event_id,
+            }
+        ).execute()
+
+    def list_tombstones(self, user_id: str) -> tuple[set[str], set[str]]:
+        """Return (apple_uids, google_event_ids) that must not be recreated."""
+        result = (
+            self.client.table("tombstones")
+            .select("apple_uid,google_event_id")
+            .eq("user_id", user_id)
+            .execute()
+        )
+        apple_uids: set[str] = set()
+        google_ids: set[str] = set()
+        for row in result.data or []:
+            if row.get("apple_uid"):
+                apple_uids.add(str(row["apple_uid"]))
+            if row.get("google_event_id"):
+                google_ids.add(str(row["google_event_id"]))
+        return apple_uids, google_ids
+
     def mark_sync(self, user_id: str, error: str | None = None) -> None:
         from datetime import datetime, timedelta, timezone
 
@@ -203,6 +238,7 @@ class Store:
         return str(rows[0]["user_id"]) if rows else None
 
     def users_needing_watch_renewal(self, within_seconds: int = 3600) -> list[dict[str, Any]]:
+        """Users with no watch yet, or a watch expiring soon."""
         from datetime import datetime, timedelta, timezone
 
         cutoff = (datetime.now(timezone.utc) + timedelta(seconds=within_seconds)).isoformat()
@@ -210,7 +246,10 @@ class Store:
             self.client.table("connections")
             .select("user_id,google_watch_channel_id,google_watch_expires_at")
             .eq("status", "active")
-            .or_(f"google_watch_expires_at.is.null,google_watch_expires_at.lte.{cutoff}")
+            .or_(
+                "google_watch_channel_id.is.null,"
+                f"google_watch_expires_at.lte.{cutoff}"
+            )
             .execute()
         )
         return result.data or []
