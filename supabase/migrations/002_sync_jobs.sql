@@ -1,5 +1,5 @@
--- Production sync queue for ~100 users.
--- Workers claim jobs with FOR UPDATE SKIP LOCKED so multiple Fly machines can share work.
+-- Production sync queue (~100 users).
+-- Claim uses FOR UPDATE SKIP LOCKED for shared workers.
 
 alter table public.connections
   add column if not exists next_sync_at timestamptz,
