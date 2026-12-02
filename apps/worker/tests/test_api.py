@@ -17,7 +17,9 @@ def test_health_ok():
     ):
         response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"ok": "true"}
+    body = response.json()
+    assert body["ok"] == "true"
+    assert body.get("mode") == "queue"
 
 
 def test_lifespan_starts_sync_loop():

@@ -102,3 +102,46 @@ def update_event(
 def delete_event(refresh_token: str, client_id: str, client_secret: str, google_event_id: str) -> None:
     service = _service(refresh_token, client_id, client_secret)
     service.events().delete(calendarId="primary", eventId=google_event_id).execute()
+
+
+def watch_primary(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    *,
+    webhook_url: str,
+    channel_id: str,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Start a push notification channel for the primary calendar events feed.
+
+    Returns a dict with at least id, resourceId, and expiration from Google's
+    events().watch response.
+    """
+    service = _service(refresh_token, client_id, client_secret)
+    body: dict[str, Any] = {
+        "id": channel_id,
+        "type": "webhook",
+        "address": webhook_url,
+    }
+    if token is not None:
+        body["token"] = token
+    response = service.events().watch(calendarId="primary", body=body).execute()
+    return {
+        "id": response["id"],
+        "resourceId": response["resourceId"],
+        "expiration": response["expiration"],
+    }
+
+
+def stop_channel(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    *,
+    channel_id: str,
+    resource_id: str,
+) -> None:
+    """Stop a previously created push notification channel."""
+    service = _service(refresh_token, client_id, client_secret)
+    service.channels().stop(body={"id": channel_id, "resourceId": resource_id}).execute()

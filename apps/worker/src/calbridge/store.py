@@ -76,8 +76,15 @@ class Store:
             )
         if rows:
             self.client.table("calendars").insert(rows).execute()
+        from datetime import datetime, timezone
+
         self.client.table("connections").update(
-            {"default_calendar_href": default_href, "status": "active", "last_error": None}
+            {
+                "default_calendar_href": default_href,
+                "status": "active",
+                "last_error": None,
+                "next_sync_at": datetime.now(timezone.utc).isoformat(),
+            }
         ).eq("user_id", user_id).execute()
 
     def list_calendars(self, user_id: str) -> list[dict]:
@@ -140,17 +147,70 @@ class Store:
         ).execute()
 
     def mark_sync(self, user_id: str, error: str | None = None) -> None:
-        from datetime import datetime, timezone
+        from datetime import datetime, timedelta, timezone
 
-        fields: dict[str, Any] = {"last_sync_at": datetime.now(timezone.utc).isoformat()}
+        now = datetime.now(timezone.utc)
+        fields: dict[str, Any] = {"last_sync_at": now.isoformat()}
         if error:
             fields["status"] = "error"
             fields["last_error"] = error
         else:
             fields["status"] = "active"
             fields["last_error"] = None
+            row = self.get_connection(user_id) or {}
+            interval = int(row.get("sync_interval_seconds") or 300)
+            fields["next_sync_at"] = (now + timedelta(seconds=max(interval, 60))).isoformat()
         self.client.table("connections").update(fields).eq("user_id", user_id).execute()
 
     def active_user_ids(self) -> list[str]:
         result = self.client.table("connections").select("user_id").eq("status", "active").execute()
         return [row["user_id"] for row in (result.data or [])]
+
+    def save_google_watch(
+        self,
+        user_id: str,
+        *,
+        channel_id: str,
+        resource_id: str,
+        expires_at: str,
+    ) -> None:
+        self.client.table("connections").update(
+            {
+                "google_watch_channel_id": channel_id,
+                "google_watch_resource_id": resource_id,
+                "google_watch_expires_at": expires_at,
+            }
+        ).eq("user_id", user_id).execute()
+
+    def clear_google_watch(self, user_id: str) -> None:
+        self.client.table("connections").update(
+            {
+                "google_watch_channel_id": None,
+                "google_watch_resource_id": None,
+                "google_watch_expires_at": None,
+            }
+        ).eq("user_id", user_id).execute()
+
+    def find_user_by_google_channel(self, channel_id: str) -> str | None:
+        result = (
+            self.client.table("connections")
+            .select("user_id")
+            .eq("google_watch_channel_id", channel_id)
+            .limit(1)
+            .execute()
+        )
+        rows = result.data or []
+        return str(rows[0]["user_id"]) if rows else None
+
+    def users_needing_watch_renewal(self, within_seconds: int = 3600) -> list[dict[str, Any]]:
+        from datetime import datetime, timedelta, timezone
+
+        cutoff = (datetime.now(timezone.utc) + timedelta(seconds=within_seconds)).isoformat()
+        result = (
+            self.client.table("connections")
+            .select("user_id,google_watch_channel_id,google_watch_expires_at")
+            .eq("status", "active")
+            .or_(f"google_watch_expires_at.is.null,google_watch_expires_at.lte.{cutoff}")
+            .execute()
+        )
+        return result.data or []
