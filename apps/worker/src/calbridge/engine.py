@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from calbridge.mapper import event_hash, newer
+from calbridge.mapper import event_hash, google_writes_restricted, newer
 from calbridge.models import EventMapping, NormalizedEvent, SyncAction
 
 
@@ -71,6 +71,9 @@ def reconcile(
             )
             continue
         seen_google.add(mapping.google_event_id)
+        # Birthday / OOO / focus events reject Daybridge private props — never patch them.
+        if google_writes_restricted(google_event):
+            continue
         hashed = event_hash(event)
         if mapping.last_written_hash and hashed == mapping.last_written_hash:
             if mapping.google_etag and google_event.etag == mapping.google_etag:
@@ -114,6 +117,9 @@ def reconcile(
         if mapping:
             apple_event = apple_by_key.get((mapping.apple_uid, mapping.apple_calendar_href))
             if apple_event is None:
+                if google_writes_restricted(google_event):
+                    # Never delete Google-native birthday/OOO events; just forget the link.
+                    continue
                 if mapping.apple_calendar_href in writable_hrefs:
                     actions.append(
                         SyncAction(
@@ -124,6 +130,9 @@ def reconcile(
                         )
                     )
                 continue
+            continue
+        if google_writes_restricted(google_event):
+            # Leave Google-native birthday/OOO/etc. on Google only.
             continue
         if google_event.uid.startswith("google:") or not maps_by_uid.get(
             (google_event.uid, google_event.calendar_href)
@@ -182,6 +191,8 @@ def _adopt_google(
     """Reuse an existing Google event stamped with this Apple UID instead of inserting another copy."""
     if google_event is None or not google_event.google_event_id:
         return None
+    if google_writes_restricted(google_event):
+        return None
     link = mapping or EventMapping(
         apple_uid=apple_event.uid,
         apple_calendar_href=apple_event.calendar_href,
@@ -234,6 +245,7 @@ def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
         origin=event.origin,
         google_event_id=event.google_event_id,
         writable=event.writable,
+        google_event_type=event.google_event_type,
     )
 
 

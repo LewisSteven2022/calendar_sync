@@ -31,6 +31,8 @@ class NormalizedEvent:
     origin: Origin
     google_event_id: str | None = None
     writable: bool = True
+    # Google Calendar eventType (default/birthday/focusTime/...). None for Apple-origin events.
+    google_event_type: str | None = None
 
 
 @dataclass

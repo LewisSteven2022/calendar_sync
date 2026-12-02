@@ -23,6 +23,27 @@ def is_resource_gone(exc: BaseException) -> bool:
         return False
 
 
+def is_nonfatal_google_write_error(exc: BaseException) -> bool:
+    """True for Google 400s we should skip instead of failing the whole sync."""
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "resp", None), "status", None)
+    try:
+        if int(status or 0) != 400:
+            return False
+    except (TypeError, ValueError):
+        return False
+    text = str(exc).lower()
+    needles = (
+        "eventtyperestriction",
+        "private extended properties",
+        "invalid start time",
+        "invalid end time",
+        "birthday",
+    )
+    return any(n in text for n in needles)
+
+
 def _service(refresh_token: str, client_id: str, client_secret: str):
     creds = Credentials(
         token=None,

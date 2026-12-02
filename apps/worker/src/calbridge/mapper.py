@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -74,10 +74,12 @@ def google_to_normalized(item: dict[str, Any], calendar_href: str) -> Normalized
         origin="google" if uid.startswith("google:") else "apple",
         google_event_id=item.get("id"),
         writable=True,
+        google_event_type=item.get("eventType") or "default",
     )
 
 
 def normalized_to_google(event: NormalizedEvent) -> dict[str, Any]:
+    event = ensure_google_time_order(event)
     body: dict[str, Any] = {
         "summary": event.summary,
         "description": event.description,
@@ -102,6 +104,42 @@ def normalized_to_google(event: NormalizedEvent) -> dict[str, Any]:
     if event.rrule:
         body["recurrence"] = [f"RRULE:{event.rrule}"]
     return body
+
+
+# Google rejects private extendedProperties (and most writes) on these types.
+# https://developers.google.com/workspace/calendar/api/guides/event-types
+GOOGLE_WRITE_RESTRICTED_TYPES = frozenset(
+    {
+        "birthday",
+        "focusTime",
+        "outOfOffice",
+        "workingLocation",
+        "fromGmail",
+    }
+)
+
+
+def google_writes_restricted(event: NormalizedEvent | None) -> bool:
+    """True when Daybridge must not patch/insert this Google event with sync metadata."""
+    if event is None:
+        return False
+    event_type = (event.google_event_type or "").strip() or "default"
+    return event_type in GOOGLE_WRITE_RESTRICTED_TYPES
+
+
+def ensure_google_time_order(event: NormalizedEvent) -> NormalizedEvent:
+    """Guarantee end > start so Google does not return 'Invalid start time'."""
+    start, end = event.start, event.end
+    if event.all_day:
+        start_date = start if isinstance(start, date) and not isinstance(start, datetime) else start.date()
+        end_date = end if isinstance(end, date) and not isinstance(end, datetime) else end.date()
+        if end_date <= start_date:
+            end_date = start_date + timedelta(days=1)
+            return NormalizedEvent(**{**event.__dict__, "start": start_date, "end": end_date})
+        return event
+    if isinstance(start, datetime) and isinstance(end, datetime) and end <= start:
+        return NormalizedEvent(**{**event.__dict__, "end": start + timedelta(hours=1)})
+    return event
 
 
 def event_timezone_name(value: datetime | date) -> str:
