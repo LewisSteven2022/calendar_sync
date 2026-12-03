@@ -84,7 +84,13 @@ def apply_actions(
                     print(
                         f"worker: skip update_google for {action.mapping.google_event_id}: {exc}"
                     )
-                    # Drop bad links (e.g. birthday mapped into Daybridge) so sync can proceed.
+                    # Tombstone the Google id so cancelled/unwritable rows cannot reseed
+                    # create_apple on the next pass after the mapping is dropped.
+                    store.add_tombstone(
+                        user_id,
+                        apple_uid=action.mapping.apple_uid,
+                        google_event_id=action.mapping.google_event_id,
+                    )
                     store.delete_mapping(
                         user_id,
                         action.mapping.apple_uid,

@@ -44,6 +44,23 @@ def is_nonfatal_google_write_error(exc: BaseException) -> bool:
     return any(n in text for n in needles)
 
 
+def is_importable_google_item(item: dict[str, Any]) -> bool:
+    """False for cancelled stubs and other list rows that must not sync to Apple.
+
+    Google still returns cancelled recurring exceptions with ``showDeleted=False``.
+    Those rows often have ``status=cancelled`` and no ``start``/``end`` — only
+    ``originalStartTime``. Importing them invented blank zero-duration Apple events.
+    """
+    if not item or not item.get("id"):
+        return False
+    if str(item.get("status") or "").lower() == "cancelled":
+        return False
+    start = item.get("start") or {}
+    if not isinstance(start, dict):
+        return False
+    return bool(start.get("date") or start.get("dateTime"))
+
+
 def _service(refresh_token: str, client_id: str, client_secret: str):
     creds = Credentials(
         token=None,
@@ -74,7 +91,11 @@ def list_primary_events(refresh_token: str, client_id: str, client_secret: str) 
             .execute()
         )
         for item in response.get("items", []):
-            events.append(google_to_normalized(item, "primary"))
+            if not is_importable_google_item(item):
+                continue
+            normalized = google_to_normalized(item, "primary")
+            if normalized is not None:
+                events.append(normalized)
         page_token = response.get("nextPageToken")
         if not page_token:
             break
