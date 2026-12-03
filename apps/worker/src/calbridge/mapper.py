@@ -46,9 +46,22 @@ def newer(left: datetime | None, right: datetime | None) -> bool:
     return left > right
 
 
-def google_to_normalized(item: dict[str, Any], calendar_href: str) -> NormalizedEvent:
-    start, all_day = _google_when(item.get("start") or {})
-    end, _ = _google_when(item.get("end") or {})
+def google_to_normalized(item: dict[str, Any], calendar_href: str) -> NormalizedEvent | None:
+    """Normalize a Google Calendar resource, or ``None`` when it has no usable start.
+
+    Missing start/end used to fall back to ``datetime.now()``, which turned cancelled
+    recurring exceptions into blank zero-duration events that Daybridge wrote to Apple.
+    """
+    start_block = item.get("start") or {}
+    if not isinstance(start_block, dict) or not (start_block.get("date") or start_block.get("dateTime")):
+        return None
+    start, all_day = _google_when(start_block)
+    end_block = item.get("end") or {}
+    if isinstance(end_block, dict) and (end_block.get("date") or end_block.get("dateTime")):
+        end, _ = _google_when(end_block)
+    else:
+        # Google timed events always include end; all-day exclusive end defaults to +1 day.
+        end = start + timedelta(days=1) if all_day else start + timedelta(hours=1)
     private = ((item.get("extendedProperties") or {}).get("private") or {})
     uid = private.get("appleUid") or f"google:{item.get('id')}"
     href = private.get("appleCalendarHref") or calendar_href
@@ -177,9 +190,11 @@ def _google_when(block: dict[str, Any]) -> tuple[datetime | date, bool]:
         return date.fromisoformat(block["date"]), True
     raw = block.get("dateTime")
     if not raw:
-        return datetime.now(timezone.utc), False
+        raise ValueError("Google event is missing start/end dateTime")
     parsed = _parse_google_dt(raw, block.get("timeZone"))
-    return parsed or datetime.now(timezone.utc), False
+    if parsed is None:
+        raise ValueError(f"Google event has unparseable dateTime: {raw!r}")
+    return parsed, False
 
 
 def _parse_google_dt(raw: str | None, time_zone: str | None = None) -> datetime | None:
