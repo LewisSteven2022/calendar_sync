@@ -166,7 +166,6 @@ def reconcile(
                 )
             )
 
-    mapped_google_ids = {m.google_event_id for m in mappings}
     present_google = {e.google_event_id for e in google_events if e.google_event_id}
     present_apple = {(e.uid, e.calendar_href) for e in apple_events}
     for mapping in mappings:
@@ -174,26 +173,22 @@ def reconcile(
             continue
         if (mapping.apple_uid, mapping.apple_calendar_href) in present_apple:
             continue
-        if mapping.google_event_id in mapped_google_ids and mapping.apple_calendar_href in writable_hrefs:
-            actions.append(
-                SyncAction(
-                    type="delete_apple",
-                    event=None,
-                    mapping=mapping,
-                    reason="google_deleted",
-                    extra={"apple_uid": mapping.apple_uid, "calendar_href": mapping.apple_calendar_href},
-                )
+        # Both sides already gone — drop the link only. Never call remote delete
+        # here: icloud.delete_event() scans the whole calendar per UID and can
+        # hang the worker for minutes after a bulk wipe of blank events.
+        actions.append(
+            SyncAction(
+                type="delete_apple",
+                event=None,
+                mapping=mapping,
+                reason="both_missing",
+                extra={
+                    "apple_uid": mapping.apple_uid,
+                    "calendar_href": mapping.apple_calendar_href,
+                    "delete_remote": "0",
+                },
             )
-        elif mapping.google_event_id not in present_google:
-            actions.append(
-                SyncAction(
-                    type="delete_google",
-                    event=None,
-                    mapping=mapping,
-                    reason="apple_deleted",
-                    extra={"google_event_id": mapping.google_event_id},
-                )
-            )
+        )
 
     return _dedupe(actions)
 

@@ -216,3 +216,21 @@ def test_tombstoned_apple_uid_skips_create_google():
         tombstoned_apple_uids={"gone-1"},
     )
     assert actions == []
+
+
+def test_both_sides_missing_drops_mapping_without_remote_delete():
+    """Orphan maps must not trigger CalDAV full-calendar scans via delete_event."""
+    mapping = EventMapping(
+        apple_uid="orphan-1",
+        apple_calendar_href=CAL,
+        google_event_id="g-gone",
+        apple_etag='"a"',
+        google_etag='"g"',
+        origin="apple",
+        generation=1,
+        last_written_hash="x",
+    )
+    actions = reconcile([], [], [mapping], CAL, {CAL})
+    assert len(actions) == 1
+    assert actions[0].type == "delete_apple"
+    assert actions[0].extra.get("delete_remote") == "0"
