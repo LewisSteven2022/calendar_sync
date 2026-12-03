@@ -58,7 +58,7 @@ def test_is_resource_gone_detects_410_and_404():
     assert is_resource_gone(RuntimeError("nope")) is False
 
 
-def test_update_google_recreates_when_mapped_event_was_deleted(monkeypatch):
+def test_update_google_tombstones_when_mapped_event_was_deleted(monkeypatch):
     event = _event()
     mapping = _mapping()
     store = MagicMock()
@@ -86,10 +86,10 @@ def test_update_google_recreates_when_mapped_event_was_deleted(monkeypatch):
         google_client_secret="sec",
     )
 
-    assert calls == ["update", "create"]
-    assert mapping.google_event_id == "g-new"
-    assert mapping.last_written_hash == event_hash(event)
-    store.upsert_mapping.assert_called()
+    assert calls == ["update"]
+    store.add_tombstone.assert_called_once()
+    store.delete_mapping.assert_called_once_with("user-1", "uid-1", CAL)
+    store.upsert_mapping.assert_not_called()
     store.mark_sync.assert_called_with("user-1")
 
 

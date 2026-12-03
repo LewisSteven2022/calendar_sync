@@ -94,6 +94,7 @@ def apply_actions(
                 raise
         elif action.type == "delete_google":
             google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
+            apple_uid = action.mapping.apple_uid if action.mapping else action.extra.get("apple_uid")
             if google_id:
                 try:
                     google_cal.delete_event(google_refresh, google_client_id, google_client_secret, google_id)
@@ -101,6 +102,7 @@ def apply_actions(
                     # Already gone on Google — drop the mapping anyway.
                     if not google_cal.is_resource_gone(exc):
                         raise
+            store.add_tombstone(user_id, apple_uid=apple_uid, google_event_id=google_id)
             if action.mapping:
                 store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
         elif action.type == "create_apple" and action.event:
@@ -133,11 +135,17 @@ def apply_actions(
                 action.mapping.generation += 1
                 store.upsert_mapping(user_id, action.mapping)
         elif action.type == "delete_apple" and action.mapping:
-            icloud.delete_event(
-                apple_id,
-                app_password,
-                action.mapping.apple_calendar_href,
-                action.mapping.apple_uid,
+            if action.extra.get("delete_remote", "1") != "0":
+                icloud.delete_event(
+                    apple_id,
+                    app_password,
+                    action.mapping.apple_calendar_href,
+                    action.mapping.apple_uid,
+                )
+            store.add_tombstone(
+                user_id,
+                apple_uid=action.mapping.apple_uid,
+                google_event_id=action.mapping.google_event_id,
             )
             store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
     store.mark_sync(user_id)
@@ -152,7 +160,7 @@ def _update_or_recreate_google(
     google_client_id: str,
     google_client_secret: str,
 ) -> None:
-    """Patch Google; if the mapped event was deleted (410/404), create a replacement."""
+    """Patch Google; if the mapped event was deleted (410/404), honor delete (do not recreate)."""
     assert action.event is not None and action.mapping is not None
     try:
         updated = google_cal.update_event(
@@ -167,18 +175,13 @@ def _update_or_recreate_google(
             raise
         if not google_cal.is_resource_gone(exc):
             raise
-        created = google_cal.create_event(
-            google_refresh,
-            google_client_id,
-            google_client_secret,
-            action.event,
+        # Google already deleted it — tombstone and drop the link instead of resurrecting.
+        store.add_tombstone(
+            user_id,
+            apple_uid=action.mapping.apple_uid,
+            google_event_id=action.mapping.google_event_id,
         )
-        action.mapping.google_event_id = created["id"]
-        action.mapping.google_etag = created.get("etag")
-        action.mapping.apple_etag = action.event.etag
-        action.mapping.last_written_hash = event_hash(action.event)
-        action.mapping.generation += 1
-        store.upsert_mapping(user_id, action.mapping)
+        store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
         return
 
     action.mapping.google_etag = updated.get("etag")
@@ -210,9 +213,18 @@ def run_user_sync(store: Store, user_id: str, google_client_id: str, google_clie
         apple_events = icloud.list_events(apple_id, app_password, calendars)
         google_events = google_cal.list_primary_events(google_refresh, google_client_id, google_client_secret)
         mappings = store.list_mappings(user_id)
+        tombstoned_apple, tombstoned_google = store.list_tombstones(user_id)
         from calbridge.engine import reconcile
 
-        actions = reconcile(apple_events, google_events, mappings, default_href, writable)
+        actions = reconcile(
+            apple_events,
+            google_events,
+            mappings,
+            default_href,
+            writable,
+            tombstoned_apple_uids=tombstoned_apple,
+            tombstoned_google_ids=tombstoned_google,
+        )
         counts = apply_actions(
             store,
             user_id,

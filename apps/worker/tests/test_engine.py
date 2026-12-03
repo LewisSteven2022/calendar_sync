@@ -187,7 +187,7 @@ def test_google_missing_adopts_sibling_copy_instead_of_recreate():
     assert actions[0].mapping.generation == 2
 
 
-def test_google_missing_recreate_when_no_sibling():
+def test_google_missing_honors_delete_instead_of_recreate():
     apple = _apple(uid="amex-1")
     mapping = EventMapping(
         apple_uid="amex-1",
@@ -200,5 +200,19 @@ def test_google_missing_recreate_when_no_sibling():
         last_written_hash="old",
     )
     actions = reconcile([apple], [], [mapping], CAL, {CAL})
-    assert [a.type for a in actions] == ["create_google"]
-    assert actions[0].reason == "google_missing_recreate"
+    assert [a.type for a in actions] == ["delete_apple"]
+    assert actions[0].reason == "google_deleted"
+    assert actions[0].extra.get("delete_remote") == "1"
+
+
+def test_tombstoned_apple_uid_skips_create_google():
+    apple = _apple(uid="gone-1")
+    actions = reconcile(
+        [apple],
+        [],
+        [],
+        CAL,
+        {CAL},
+        tombstoned_apple_uids={"gone-1"},
+    )
+    assert actions == []
