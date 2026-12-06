@@ -33,6 +33,8 @@ class NormalizedEvent:
     writable: bool = True
     # Google Calendar eventType (default/birthday/focusTime/...). None for Apple-origin events.
     google_event_type: str | None = None
+    # Apple EXDATE values for skipped occurrences of a recurring series.
+    exdates: tuple[datetime | date, ...] = ()
 
 
 @dataclass

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from calbridge.mapper import event_hash, google_writes_restricted, newer
 from calbridge.models import EventMapping, NormalizedEvent, SyncAction
 
@@ -88,7 +90,8 @@ def reconcile(
         if google_writes_restricted(google_event):
             continue
         hashed = event_hash(event)
-        if mapping.last_written_hash and hashed == mapping.last_written_hash:
+        content_unchanged = bool(mapping.last_written_hash and hashed == mapping.last_written_hash)
+        if content_unchanged:
             if mapping.google_etag and google_event.etag == mapping.google_etag:
                 continue
         if mapping.apple_etag and event.etag == mapping.apple_etag:
@@ -96,18 +99,32 @@ def reconcile(
                 actions.append(
                     SyncAction(
                         type="update_apple",
-                        event=_with_calendar(google_event, event.calendar_href),
+                        # Google never carries Apple EXDATEs; keep skips when writing back.
+                        event=_with_calendar(
+                            google_event,
+                            event.calendar_href,
+                            preserve_exdates=event.exdates,
+                            apple_uid=mapping.apple_uid,
+                        ),
                         mapping=mapping,
                         reason="google_newer",
                     )
                 )
-            continue
+                continue
+            # Same Apple etag but hash moved (e.g. EXDATE now counted) → still push Google.
+            if content_unchanged:
+                continue
         if _google_changed(mapping, google_event) and newer(google_event.updated, event.updated):
             if event.calendar_href in writable_hrefs:
                 actions.append(
                     SyncAction(
                         type="update_apple",
-                        event=_with_calendar(google_event, event.calendar_href),
+                        event=_with_calendar(
+                            google_event,
+                            event.calendar_href,
+                            preserve_exdates=event.exdates,
+                            apple_uid=mapping.apple_uid,
+                        ),
                         mapping=mapping,
                         reason="conflict_google_wins",
                     )
@@ -241,9 +258,25 @@ def _google_changed(mapping: EventMapping, google_event: NormalizedEvent) -> boo
     return bool(mapping.last_written_hash and hashed != mapping.last_written_hash)
 
 
-def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
+def _with_calendar(
+    event: NormalizedEvent,
+    href: str,
+    *,
+    preserve_exdates: tuple[datetime | date, ...] | None = None,
+    apple_uid: str | None = None,
+) -> NormalizedEvent:
+    """Copy an event onto a calendar href.
+
+    ``preserve_exdates`` is used when writing Google → Apple: Google instance
+    cancellations are not EXDATEs, so the Apple series would otherwise lose skips.
+
+    ``apple_uid`` must be set for update_apple: Google-native events use a synthetic
+    ``google:{id}`` uid until private props are stamped, and writing that uid to
+    CalDAV creates a new Apple event every sync (duplicate storm).
+    """
+    uid = apple_uid or event.uid
     return NormalizedEvent(
-        uid=event.uid if not event.uid.startswith("google:") else event.uid,
+        uid=uid,
         calendar_href=href,
         summary=event.summary,
         description=event.description,
@@ -258,6 +291,7 @@ def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
         google_event_id=event.google_event_id,
         writable=event.writable,
         google_event_type=event.google_event_type,
+        exdates=preserve_exdates if preserve_exdates is not None else event.exdates,
     )
 
 

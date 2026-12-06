@@ -47,6 +47,7 @@ def ics_to_normalized(raw: str | bytes, calendar_href: str, etag: str | None, wr
         updated=updated,
         origin="apple",
         writable=writable,
+        exdates=tuple(_parse_exdates(vevent)),
     )
 
 
@@ -65,9 +66,32 @@ def normalized_to_ics(event: NormalizedEvent) -> str:
     vevent.add("dtend", event.end)
     if event.rrule:
         vevent.add("rrule", event.rrule)
+    for exdate in event.exdates:
+        vevent.add("exdate", exdate)
     vevent.add("dtstamp", datetime.now(timezone.utc))
     calendar.add_component(vevent)
     return calendar.to_ical().decode("utf-8")
+
+
+def _parse_exdates(vevent: Any) -> list[datetime | date]:
+    """Collect every EXDATE occurrence from an Apple/iCloud VEVENT."""
+    out: list[datetime | date] = []
+    raw = vevent.get("exdate")
+    if raw is None:
+        return out
+    props = raw if isinstance(raw, list) else [raw]
+    for prop in props:
+        dts = getattr(prop, "dts", None)
+        if dts is None:
+            value = _unwrap(prop)
+            if value is not None:
+                out.append(value)
+            continue
+        for item in dts:
+            value = _unwrap(item)
+            if value is not None:
+                out.append(value)
+    return out
 
 
 def _unwrap(value: Any) -> datetime | date | None:
