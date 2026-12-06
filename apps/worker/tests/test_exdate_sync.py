@@ -126,3 +126,56 @@ def test_reconcile_pushes_google_when_exdate_hash_changes_but_etag_matches():
     )
     actions = reconcile([apple], [google], [mapping], cal, {cal})
     assert [a.type for a in actions] == ["update_google"]
+
+
+def test_google_newer_update_apple_preserves_apple_exdates():
+    """Cancelling Google instances must not wipe EXDATEs when writing Apple back."""
+    from calbridge.engine import reconcile
+    from calbridge.models import EventMapping
+
+    cal = "https://caldav/sind/"
+    zone = ZoneInfo("Europe/Jersey")
+    exdates = (
+        datetime(2026, 12, 25, 10, 30, tzinfo=zone),
+        datetime(2027, 1, 1, 10, 30, tzinfo=zone),
+    )
+    apple = NormalizedEvent(
+        uid="0E301AB4-AF70-4559-B113-242F2A6B1FDB",
+        calendar_href=cal,
+        summary="Luca swimming lesson",
+        description="",
+        location="",
+        start=datetime(2026, 10, 16, 10, 30, tzinfo=zone),
+        end=datetime(2026, 10, 16, 11, 0, tzinfo=zone),
+        all_day=False,
+        rrule="FREQ=WEEKLY",
+        etag='"apple-same"',
+        updated=datetime(2026, 12, 6, 12, 0, tzinfo=zone),
+        origin="apple",
+        exdates=exdates,
+    )
+    google = NormalizedEvent(
+        **{
+            **apple.__dict__,
+            "summary": "Luca swimming lesson (edited)",
+            "google_event_id": "jkqiak9vm569gpuvbmkcnghtcc",
+            "etag": '"google-2"',
+            "updated": datetime(2026, 12, 6, 13, 0, tzinfo=zone),
+            "exdates": (),
+        }
+    )
+    mapping = EventMapping(
+        apple_uid=apple.uid,
+        apple_calendar_href=cal,
+        google_event_id="jkqiak9vm569gpuvbmkcnghtcc",
+        apple_etag='"apple-same"',
+        google_etag='"google-1"',
+        origin="apple",
+        generation=1,
+        last_written_hash=event_hash(apple),
+    )
+    actions = reconcile([apple], [google], [mapping], cal, {cal})
+    assert [a.type for a in actions] == ["update_apple"]
+    assert actions[0].event is not None
+    assert actions[0].event.exdates == exdates
+    assert actions[0].event.summary == "Luca swimming lesson (edited)"

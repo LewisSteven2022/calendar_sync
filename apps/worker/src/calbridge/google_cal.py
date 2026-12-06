@@ -127,6 +127,17 @@ def delete_event(refresh_token: str, client_id: str, client_secret: str, google_
     service.events().delete(calendarId="primary", eventId=google_event_id).execute()
 
 
+def get_event(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    google_event_id: str,
+) -> dict[str, Any]:
+    """Fetch one Google Calendar event (master or instance) by id."""
+    service = _service(refresh_token, client_id, client_secret)
+    return service.events().get(calendarId="primary", eventId=google_event_id).execute()
+
+
 def google_instance_id(master_id: str, original_start: datetime | date) -> str:
     """Build the Google Calendar instance id for one occurrence of a series.
 

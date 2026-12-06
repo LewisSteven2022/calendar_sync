@@ -69,16 +69,35 @@ def apply_actions(
                     last_written_hash=event_hash(action.event),
                 ),
             )
-            counts["cancel_google_instance"] += _apply_exdates(
+            cancelled = _apply_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
                 created["id"],
                 action.event,
             )
+            counts["cancel_google_instance"] += cancelled
+            if cancelled:
+                _refresh_mapping_google_etag(
+                    store,
+                    user_id,
+                    EventMapping(
+                        apple_uid=action.event.uid,
+                        apple_calendar_href=action.event.calendar_href,
+                        google_event_id=created["id"],
+                        apple_etag=action.event.etag,
+                        google_etag=created.get("etag"),
+                        origin="apple",
+                        generation=generation,
+                        last_written_hash=event_hash(action.event),
+                    ),
+                    google_refresh,
+                    google_client_id,
+                    google_client_secret,
+                )
         elif action.type == "update_google" and action.event and action.mapping:
             try:
-                _update_or_recreate_google(
+                still_mapped = _update_or_recreate_google(
                     store,
                     user_id,
                     action,
@@ -106,13 +125,27 @@ def apply_actions(
                     )
                     continue
                 raise
-            counts["cancel_google_instance"] += _apply_exdates(
+            if not still_mapped:
+                continue
+            cancelled = _apply_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
                 action.mapping.google_event_id,
                 action.event,
             )
+            counts["cancel_google_instance"] += cancelled
+            # Instance cancels bump the series etag; refresh so the next tick
+            # does not treat that as "Google newer" and rewrite Apple without EXDATEs.
+            if cancelled:
+                _refresh_mapping_google_etag(
+                    store,
+                    user_id,
+                    action.mapping,
+                    google_refresh,
+                    google_client_id,
+                    google_client_secret,
+                )
         elif action.type == "delete_google":
             google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
             apple_uid = action.mapping.apple_uid if action.mapping else action.extra.get("apple_uid")
@@ -192,6 +225,32 @@ def _apply_exdates(
     )
 
 
+def _refresh_mapping_google_etag(
+    store: Store,
+    user_id: str,
+    mapping: EventMapping,
+    google_refresh: str,
+    google_client_id: str,
+    google_client_secret: str,
+) -> None:
+    """Keep mapping.google_etag in sync after instance cancels mutate the series."""
+    try:
+        fresh = google_cal.get_event(
+            google_refresh,
+            google_client_id,
+            google_client_secret,
+            mapping.google_event_id,
+        )
+    except Exception as exc:
+        print(f"worker: skip etag refresh for {mapping.google_event_id}: {exc}")
+        return
+    etag = fresh.get("etag")
+    if not etag:
+        return
+    mapping.google_etag = etag
+    store.upsert_mapping(user_id, mapping)
+
+
 def _update_or_recreate_google(
     store: Store,
     user_id: str,
@@ -199,8 +258,11 @@ def _update_or_recreate_google(
     google_refresh: str,
     google_client_id: str,
     google_client_secret: str,
-) -> None:
-    """Patch Google; if the mapped event was deleted (410/404), honor delete (do not recreate)."""
+) -> bool:
+    """Patch Google; if the mapped event was deleted (410/404), honor delete (do not recreate).
+
+    Returns False when the mapping was dropped (Google already gone).
+    """
     assert action.event is not None and action.mapping is not None
     try:
         updated = google_cal.update_event(
@@ -222,13 +284,14 @@ def _update_or_recreate_google(
             google_event_id=action.mapping.google_event_id,
         )
         store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
-        return
+        return False
 
     action.mapping.google_etag = updated.get("etag")
     action.mapping.apple_etag = action.event.etag
     action.mapping.last_written_hash = event_hash(action.event)
     action.mapping.generation += 1
     store.upsert_mapping(user_id, action.mapping)
+    return True
 
 
 def run_user_sync(store: Store, user_id: str, google_client_id: str, google_client_secret: str) -> dict:

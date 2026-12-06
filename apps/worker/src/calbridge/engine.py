@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date, datetime
+
 from calbridge.mapper import event_hash, google_writes_restricted, newer
 from calbridge.models import EventMapping, NormalizedEvent, SyncAction
 
@@ -97,7 +99,12 @@ def reconcile(
                 actions.append(
                     SyncAction(
                         type="update_apple",
-                        event=_with_calendar(google_event, event.calendar_href),
+                        # Google never carries Apple EXDATEs; keep skips when writing back.
+                        event=_with_calendar(
+                            google_event,
+                            event.calendar_href,
+                            preserve_exdates=event.exdates,
+                        ),
                         mapping=mapping,
                         reason="google_newer",
                     )
@@ -111,7 +118,11 @@ def reconcile(
                 actions.append(
                     SyncAction(
                         type="update_apple",
-                        event=_with_calendar(google_event, event.calendar_href),
+                        event=_with_calendar(
+                            google_event,
+                            event.calendar_href,
+                            preserve_exdates=event.exdates,
+                        ),
                         mapping=mapping,
                         reason="conflict_google_wins",
                     )
@@ -245,7 +256,17 @@ def _google_changed(mapping: EventMapping, google_event: NormalizedEvent) -> boo
     return bool(mapping.last_written_hash and hashed != mapping.last_written_hash)
 
 
-def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
+def _with_calendar(
+    event: NormalizedEvent,
+    href: str,
+    *,
+    preserve_exdates: tuple[datetime | date, ...] | None = None,
+) -> NormalizedEvent:
+    """Copy an event onto a calendar href.
+
+    ``preserve_exdates`` is used when writing Google → Apple: Google instance
+    cancellations are not EXDATEs, so the Apple series would otherwise lose skips.
+    """
     return NormalizedEvent(
         uid=event.uid if not event.uid.startswith("google:") else event.uid,
         calendar_href=href,
@@ -262,7 +283,7 @@ def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
         google_event_id=event.google_event_id,
         writable=event.writable,
         google_event_type=event.google_event_type,
-        exdates=event.exdates,
+        exdates=preserve_exdates if preserve_exdates is not None else event.exdates,
     )
 
 
