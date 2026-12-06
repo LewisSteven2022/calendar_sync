@@ -56,19 +56,17 @@ def apply_actions(
                     continue
                 raise
             generation = (action.mapping.generation + 1) if action.mapping else 1
-            store.upsert_mapping(
-                user_id,
-                EventMapping(
-                    apple_uid=action.event.uid,
-                    apple_calendar_href=action.event.calendar_href,
-                    google_event_id=created["id"],
-                    apple_etag=action.event.etag,
-                    google_etag=created.get("etag"),
-                    origin="apple",
-                    generation=generation,
-                    last_written_hash=event_hash(action.event),
-                ),
+            mapping = EventMapping(
+                apple_uid=action.event.uid,
+                apple_calendar_href=action.event.calendar_href,
+                google_event_id=created["id"],
+                apple_etag=action.event.etag,
+                google_etag=created.get("etag"),
+                origin="apple",
+                generation=generation,
+                last_written_hash=_hash_until_exdates_applied(action.event),
             )
+            store.upsert_mapping(user_id, mapping)
             cancelled = _apply_exdates(
                 google_refresh,
                 google_client_id,
@@ -77,20 +75,12 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
+            _finalize_exdate_hash(store, user_id, mapping, action.event, cancelled)
             if cancelled:
                 _refresh_mapping_google_etag(
                     store,
                     user_id,
-                    EventMapping(
-                        apple_uid=action.event.uid,
-                        apple_calendar_href=action.event.calendar_href,
-                        google_event_id=created["id"],
-                        apple_etag=action.event.etag,
-                        google_etag=created.get("etag"),
-                        origin="apple",
-                        generation=generation,
-                        last_written_hash=event_hash(action.event),
-                    ),
+                    mapping,
                     google_refresh,
                     google_client_id,
                     google_client_secret,
@@ -135,6 +125,7 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
+            _finalize_exdate_hash(store, user_id, action.mapping, action.event, cancelled)
             # Instance cancels bump the series etag; refresh so the next tick
             # does not treat that as "Google newer" and rewrite Apple without EXDATEs.
             if cancelled:
@@ -229,6 +220,29 @@ def apply_actions(
     return counts
 
 
+def _hash_until_exdates_applied(event: NormalizedEvent) -> str:
+    """Hash that omits EXDATEs until Google instance cancels succeed (allows retry)."""
+    if not event.exdates:
+        return event_hash(event)
+    return event_hash(NormalizedEvent(**{**event.__dict__, "exdates": ()}))
+
+
+def _finalize_exdate_hash(
+    store: Store,
+    user_id: str,
+    mapping: EventMapping,
+    event: NormalizedEvent,
+    applied: int,
+) -> None:
+    """Commit full content hash only when every EXDATE is applied on Google."""
+    if not event.exdates:
+        return
+    if applied < len(event.exdates):
+        return
+    mapping.last_written_hash = event_hash(event)
+    store.upsert_mapping(user_id, mapping)
+
+
 def _apply_exdates(
     google_refresh: str,
     google_client_id: str,
@@ -311,7 +325,8 @@ def _update_or_recreate_google(
 
     action.mapping.google_etag = updated.get("etag")
     action.mapping.apple_etag = action.event.etag
-    action.mapping.last_written_hash = event_hash(action.event)
+    # Defer EXDATE inclusion until cancels succeed so failed cancels retry.
+    action.mapping.last_written_hash = _hash_until_exdates_applied(action.event)
     action.mapping.generation += 1
     store.upsert_mapping(user_id, action.mapping)
     return True

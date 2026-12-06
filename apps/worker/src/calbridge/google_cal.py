@@ -193,18 +193,24 @@ def cancel_recurring_exdates(
     master_event_id: str,
     exdates: tuple[datetime | date, ...] | list[datetime | date],
 ) -> int:
-    """Cancel Google instances matching Apple EXDATE values. Returns how many deleted."""
+    """Cancel Google instances matching Apple EXDATE values.
+
+    Returns how many EXDATEs are in the desired state (newly deleted or already
+    absent). Hard failures are skipped and do not count, so callers can retry
+    when the return value is less than ``len(exdates)``.
+    """
     if not master_event_id or not exdates:
         return 0
     service = _service(refresh_token, client_id, client_secret)
-    cancelled = 0
+    applied = 0
     for exdate in exdates:
         instance_id = google_instance_id(master_event_id, exdate)
         try:
             service.events().delete(calendarId="primary", eventId=instance_id).execute()
-            cancelled += 1
+            applied += 1
         except Exception as exc:
             if is_resource_gone(exc):
+                applied += 1
                 continue
             # Already cancelled instances can 410; other 404s are fine to skip.
             status = getattr(exc, "status_code", None)
@@ -212,11 +218,12 @@ def cancel_recurring_exdates(
                 status = getattr(getattr(exc, "resp", None), "status", None)
             try:
                 if int(status or 0) in {404, 410}:
+                    applied += 1
                     continue
             except (TypeError, ValueError):
                 pass
             print(f"worker: skip cancel instance {instance_id}: {exc}")
-    return cancelled
+    return applied
 
 
 def watch_primary(
