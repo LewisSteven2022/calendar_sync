@@ -150,3 +150,105 @@ def test_stamp_apple_link_patch_body_is_private_props_only():
     assert "recurrence" not in body
     assert "summary" not in body
     assert "start" not in body
+
+
+def test_create_apple_stamp_failure_clears_google_etag_for_retry(monkeypatch):
+    zone = ZoneInfo(DEFAULT_EVENT_TIMEZONE)
+    start = datetime(2026, 12, 6, 15, 0, tzinfo=zone)
+    end = datetime(2026, 12, 6, 16, 0, tzinfo=zone)
+    event = NormalizedEvent(
+        uid="google:v9c1fuot29inaacdfrbeqdf4mg",
+        calendar_href="https://caldav/sind/",
+        summary="Tintos, soft play",
+        description="",
+        location="",
+        start=start,
+        end=end,
+        all_day=False,
+        rrule=None,
+        etag='"google-1"',
+        updated=start,
+        origin="google",
+        google_event_id="v9c1fuot29inaacdfrbeqdf4mg",
+    )
+
+    monkeypatch.setattr("calbridge.icloud.put_event", lambda *_a, **_k: "url")
+    monkeypatch.setattr(
+        "calbridge.google_cal.stamp_apple_link",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("quota")),
+    )
+    store = MagicMock()
+    apply_actions(
+        store,
+        "user-1",
+        [
+            SyncAction(
+                type="create_apple",
+                event=event,
+                mapping=None,
+                reason="new_google_event",
+                extra={"calendar_href": event.calendar_href},
+            )
+        ],
+        "apple@example.com",
+        "pw",
+        "refresh",
+        "cid",
+        "csecret",
+    )
+    mapping = store.upsert_mapping.call_args.args[1]
+    assert mapping.google_event_id == "v9c1fuot29inaacdfrbeqdf4mg"
+    assert mapping.google_etag is None
+
+
+def test_update_apple_retries_stamp_apple_link(monkeypatch):
+    zone = ZoneInfo(DEFAULT_EVENT_TIMEZONE)
+    start = datetime(2026, 12, 6, 15, 0, tzinfo=zone)
+    end = datetime(2026, 12, 6, 16, 0, tzinfo=zone)
+    mapping = EventMapping(
+        apple_uid="34f3ee16-3a3d-4541-a222-d2529d291a15",
+        apple_calendar_href="https://caldav/sind/",
+        google_event_id="v9c1fuot29inaacdfrbeqdf4mg",
+        apple_etag=None,
+        google_etag=None,
+        origin="google",
+        generation=1,
+        last_written_hash="stale",
+    )
+    event = NormalizedEvent(
+        uid=mapping.apple_uid,
+        calendar_href=mapping.apple_calendar_href,
+        summary="Tintos, soft play",
+        description="",
+        location="Tintos Softplay",
+        start=start,
+        end=end,
+        all_day=False,
+        rrule=None,
+        etag='"google-new"',
+        updated=start,
+        origin="google",
+        google_event_id=mapping.google_event_id,
+    )
+    stamps: list[str] = []
+
+    monkeypatch.setattr("calbridge.icloud.put_event", lambda *_a, **_k: "url")
+
+    def stamp_apple_link(_r, _c, _s, gid, *, apple_uid, calendar_href):
+        stamps.append(apple_uid)
+        return {"id": gid, "etag": '"stamped"'}
+
+    monkeypatch.setattr("calbridge.google_cal.stamp_apple_link", stamp_apple_link)
+    store = MagicMock()
+    apply_actions(
+        store,
+        "user-1",
+        [SyncAction(type="update_apple", event=event, mapping=mapping, reason="google_newer")],
+        "apple@example.com",
+        "pw",
+        "refresh",
+        "cid",
+        "csecret",
+    )
+    assert stamps == [mapping.apple_uid]
+    assert mapping.google_etag == '"stamped"'

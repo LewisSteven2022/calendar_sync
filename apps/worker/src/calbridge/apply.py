@@ -177,6 +177,8 @@ def apply_actions(
                     )
                     google_etag = stamped.get("etag") or google_etag
                 except Exception as exc:
+                    # Leave google_etag unset so the next sync retries the stamp.
+                    google_etag = None
                     if not google_cal.is_nonfatal_google_write_error(exc):
                         print(f"worker: skip stamp appleUid on {gid}: {exc}")
             store.upsert_mapping(
@@ -206,6 +208,22 @@ def apply_actions(
                 action.mapping.apple_etag = None
                 action.mapping.last_written_hash = event_hash(to_write)
                 action.mapping.generation += 1
+                if action.mapping.google_event_id:
+                    try:
+                        stamped = google_cal.stamp_apple_link(
+                            google_refresh,
+                            google_client_id,
+                            google_client_secret,
+                            action.mapping.google_event_id,
+                            apple_uid=action.mapping.apple_uid,
+                            calendar_href=action.mapping.apple_calendar_href,
+                        )
+                        action.mapping.google_etag = stamped.get("etag") or action.mapping.google_etag
+                    except Exception as exc:
+                        if not google_cal.is_nonfatal_google_write_error(exc):
+                            print(
+                                f"worker: skip stamp appleUid on {action.mapping.google_event_id}: {exc}"
+                            )
                 store.upsert_mapping(user_id, action.mapping)
         elif action.type == "delete_apple" and action.mapping:
             if action.extra.get("delete_remote", "1") != "0":
