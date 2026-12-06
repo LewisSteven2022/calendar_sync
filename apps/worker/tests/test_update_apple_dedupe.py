@@ -62,6 +62,8 @@ def test_update_apple_refreshes_google_etag_and_keeps_mapping_uid(monkeypatch):
     assert len(written) == 1
     assert written[0].uid == mapping.apple_uid
     assert mapping.google_etag == '"google-new"'
+    # Apple etag after put is unknown; must not keep a Google etag as apple_etag.
+    assert mapping.apple_etag is None
     assert mapping.last_written_hash == event_hash(written[0])
     store.upsert_mapping.assert_called_once()
 
@@ -132,6 +134,8 @@ def test_create_apple_stamps_google_private_props_without_touching_recurrence(mo
     mapping = store.upsert_mapping.call_args.args[1]
     assert mapping.google_etag == '"google-stamped"'
     assert mapping.apple_uid == stamps[0]["apple_uid"]
+    # Must not store the Google etag as the Apple etag.
+    assert mapping.apple_etag is None
 
 
 def test_stamp_apple_link_patch_body_is_private_props_only():

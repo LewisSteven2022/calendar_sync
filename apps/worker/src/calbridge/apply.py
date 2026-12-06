@@ -185,7 +185,8 @@ def apply_actions(
                     apple_uid=apple_event.uid,
                     apple_calendar_href=href,
                     google_event_id=gid,
-                    apple_etag=action.event.etag,
+                    # CalDAV put does not return an etag here; never store Google's.
+                    apple_etag=None,
                     google_etag=google_etag,
                     origin="google",
                     generation=1,
@@ -202,6 +203,7 @@ def apply_actions(
             if action.mapping:
                 # action.event carries the Google etag that triggered this write.
                 action.mapping.google_etag = action.event.etag
+                action.mapping.apple_etag = None
                 action.mapping.last_written_hash = event_hash(to_write)
                 action.mapping.generation += 1
                 store.upsert_mapping(user_id, action.mapping)
