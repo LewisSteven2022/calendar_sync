@@ -122,6 +122,38 @@ def update_event(
     return service.events().patch(calendarId="primary", eventId=google_event_id, body=body).execute()
 
 
+def stamp_apple_link_body(*, apple_uid: str, calendar_href: str) -> dict[str, Any]:
+    """Private-props-only PATCH body for linking a Google event to an Apple UID.
+
+    Must not include summary/start/recurrence: a full ``normalized_to_google`` patch
+    would replace Google's recurrence array and wipe existing EXDATE exclusions.
+    """
+    return {
+        "extendedProperties": {
+            "private": {
+                "appleUid": apple_uid,
+                "appleCalendarHref": calendar_href,
+                "syncOrigin": "daybridge",
+            }
+        }
+    }
+
+
+def stamp_apple_link(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    google_event_id: str,
+    *,
+    apple_uid: str,
+    calendar_href: str,
+) -> dict[str, Any]:
+    """Attach Daybridge appleUid private props without rewriting event content."""
+    service = _service(refresh_token, client_id, client_secret)
+    body = stamp_apple_link_body(apple_uid=apple_uid, calendar_href=calendar_href)
+    return service.events().patch(calendarId="primary", eventId=google_event_id, body=body).execute()
+
+
 def delete_event(refresh_token: str, client_id: str, client_secret: str, google_event_id: str) -> None:
     service = _service(refresh_token, client_id, client_secret)
     service.events().delete(calendarId="primary", eventId=google_event_id).execute()

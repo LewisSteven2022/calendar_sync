@@ -173,12 +173,13 @@ def apply_actions(
             # and rewrite Apple under a new CalDAV UID every tick.
             if gid:
                 try:
-                    stamped = google_cal.update_event(
+                    stamped = google_cal.stamp_apple_link(
                         google_refresh,
                         google_client_id,
                         google_client_secret,
                         gid,
-                        apple_event,
+                        apple_uid=apple_event.uid,
+                        calendar_href=href,
                     )
                     google_etag = stamped.get("etag") or google_etag
                 except Exception as exc:
