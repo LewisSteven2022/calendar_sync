@@ -21,6 +21,7 @@ def event_hash(event: NormalizedEvent) -> str:
         "end": _stamp(event.end),
         "all_day": event.all_day,
         "rrule": event.rrule or "",
+        "exdates": [_stamp(value) for value in event.exdates],
     }
     raw = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -88,6 +89,7 @@ def google_to_normalized(item: dict[str, Any], calendar_href: str) -> Normalized
         google_event_id=item.get("id"),
         writable=True,
         google_event_type=item.get("eventType") or "default",
+        exdates=(),
     )
 
 

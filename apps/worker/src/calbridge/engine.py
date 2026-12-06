@@ -88,7 +88,8 @@ def reconcile(
         if google_writes_restricted(google_event):
             continue
         hashed = event_hash(event)
-        if mapping.last_written_hash and hashed == mapping.last_written_hash:
+        content_unchanged = bool(mapping.last_written_hash and hashed == mapping.last_written_hash)
+        if content_unchanged:
             if mapping.google_etag and google_event.etag == mapping.google_etag:
                 continue
         if mapping.apple_etag and event.etag == mapping.apple_etag:
@@ -101,7 +102,10 @@ def reconcile(
                         reason="google_newer",
                     )
                 )
-            continue
+                continue
+            # Same Apple etag but hash moved (e.g. EXDATE now counted) → still push Google.
+            if content_unchanged:
+                continue
         if _google_changed(mapping, google_event) and newer(google_event.updated, event.updated):
             if event.calendar_href in writable_hrefs:
                 actions.append(
@@ -258,6 +262,7 @@ def _with_calendar(event: NormalizedEvent, href: str) -> NormalizedEvent:
         google_event_id=event.google_event_id,
         writable=event.writable,
         google_event_type=event.google_event_type,
+        exdates=event.exdates,
     )
 
 

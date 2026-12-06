@@ -40,6 +40,7 @@ def apply_actions(
         "update_apple": 0,
         "delete_apple": 0,
         "skipped_google": 0,
+        "cancel_google_instance": 0,
     }
     for action in actions:
         counts[action.type] = counts.get(action.type, 0) + 1
@@ -67,6 +68,13 @@ def apply_actions(
                     generation=generation,
                     last_written_hash=event_hash(action.event),
                 ),
+            )
+            counts["cancel_google_instance"] += _apply_exdates(
+                google_refresh,
+                google_client_id,
+                google_client_secret,
+                created["id"],
+                action.event,
             )
         elif action.type == "update_google" and action.event and action.mapping:
             try:
@@ -98,6 +106,13 @@ def apply_actions(
                     )
                     continue
                 raise
+            counts["cancel_google_instance"] += _apply_exdates(
+                google_refresh,
+                google_client_id,
+                google_client_secret,
+                action.mapping.google_event_id,
+                action.event,
+            )
         elif action.type == "delete_google":
             google_id = action.extra.get("google_event_id") or (action.mapping.google_event_id if action.mapping else None)
             apple_uid = action.mapping.apple_uid if action.mapping else action.extra.get("apple_uid")
@@ -156,6 +171,25 @@ def apply_actions(
             store.delete_mapping(user_id, action.mapping.apple_uid, action.mapping.apple_calendar_href)
     store.mark_sync(user_id)
     return counts
+
+
+def _apply_exdates(
+    google_refresh: str,
+    google_client_id: str,
+    google_client_secret: str,
+    google_event_id: str,
+    event: NormalizedEvent,
+) -> int:
+    """Mirror Apple EXDATE skips as cancelled Google recurring instances."""
+    if not event.exdates or not google_event_id:
+        return 0
+    return google_cal.cancel_recurring_exdates(
+        google_refresh,
+        google_client_id,
+        google_client_secret,
+        google_event_id,
+        event.exdates,
+    )
 
 
 def _update_or_recreate_google(

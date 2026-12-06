@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from datetime import date, datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 
-from calbridge.mapper import google_to_normalized, normalized_to_google
+from calbridge.mapper import DEFAULT_EVENT_TIMEZONE, google_to_normalized, normalized_to_google
 from calbridge.models import NormalizedEvent
 
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
@@ -123,6 +125,55 @@ def update_event(
 def delete_event(refresh_token: str, client_id: str, client_secret: str, google_event_id: str) -> None:
     service = _service(refresh_token, client_id, client_secret)
     service.events().delete(calendarId="primary", eventId=google_event_id).execute()
+
+
+def google_instance_id(master_id: str, original_start: datetime | date) -> str:
+    """Build the Google Calendar instance id for one occurrence of a series.
+
+    Format: ``{recurringEventId}_{YYYYMMDDTHHMMSSZ}`` for timed events, or
+    ``{recurringEventId}_{YYYYMMDD}`` for all-day events. The timestamp is the
+    occurrence's original start converted to UTC.
+    """
+    if isinstance(original_start, datetime):
+        value = original_start
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+        utc = value.astimezone(timezone.utc)
+        return f"{master_id}_{utc.strftime('%Y%m%dT%H%M%SZ')}"
+    return f"{master_id}_{original_start.strftime('%Y%m%d')}"
+
+
+def cancel_recurring_exdates(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    master_event_id: str,
+    exdates: tuple[datetime | date, ...] | list[datetime | date],
+) -> int:
+    """Cancel Google instances matching Apple EXDATE values. Returns how many deleted."""
+    if not master_event_id or not exdates:
+        return 0
+    service = _service(refresh_token, client_id, client_secret)
+    cancelled = 0
+    for exdate in exdates:
+        instance_id = google_instance_id(master_event_id, exdate)
+        try:
+            service.events().delete(calendarId="primary", eventId=instance_id).execute()
+            cancelled += 1
+        except Exception as exc:
+            if is_resource_gone(exc):
+                continue
+            # Already cancelled instances can 410; other 404s are fine to skip.
+            status = getattr(exc, "status_code", None)
+            if status is None:
+                status = getattr(getattr(exc, "resp", None), "status", None)
+            try:
+                if int(status or 0) in {404, 410}:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            print(f"worker: skip cancel instance {instance_id}: {exc}")
+    return cancelled
 
 
 def watch_primary(
