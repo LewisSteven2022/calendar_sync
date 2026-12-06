@@ -41,6 +41,7 @@ def apply_actions(
         "delete_apple": 0,
         "skipped_google": 0,
         "cancel_google_instance": 0,
+        "restore_google_instance": 0,
     }
     for action in actions:
         counts[action.type] = counts.get(action.type, 0) + 1
@@ -67,7 +68,7 @@ def apply_actions(
                 last_written_hash=_hash_until_exdates_applied(action.event),
             )
             store.upsert_mapping(user_id, mapping)
-            cancelled = _apply_exdates(
+            cancelled, restored = _sync_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
@@ -75,8 +76,9 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
+            counts["restore_google_instance"] += restored
             _finalize_exdate_hash(store, user_id, mapping, action.event, cancelled)
-            if cancelled:
+            if cancelled or restored:
                 _refresh_mapping_google_etag(
                     store,
                     user_id,
@@ -117,7 +119,7 @@ def apply_actions(
                 raise
             if not still_mapped:
                 continue
-            cancelled = _apply_exdates(
+            cancelled, restored = _sync_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
@@ -125,10 +127,11 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
+            counts["restore_google_instance"] += restored
             _finalize_exdate_hash(store, user_id, action.mapping, action.event, cancelled)
-            # Instance cancels bump the series etag; refresh so the next tick
+            # Instance cancels/restores bump the series etag; refresh so the next tick
             # does not treat that as "Google newer" and rewrite Apple without EXDATEs.
-            if cancelled:
+            if cancelled or restored:
                 _refresh_mapping_google_etag(
                     store,
                     user_id,
@@ -243,17 +246,17 @@ def _finalize_exdate_hash(
     store.upsert_mapping(user_id, mapping)
 
 
-def _apply_exdates(
+def _sync_exdates(
     google_refresh: str,
     google_client_id: str,
     google_client_secret: str,
     google_event_id: str,
     event: NormalizedEvent,
-) -> int:
-    """Mirror Apple EXDATE skips as cancelled Google recurring instances."""
-    if not event.exdates or not google_event_id:
-        return 0
-    return google_cal.cancel_recurring_exdates(
+) -> tuple[int, int]:
+    """Cancel Apple EXDATEs on Google and restore occurrences no longer skipped."""
+    if not google_event_id or not event.rrule:
+        return 0, 0
+    return google_cal.sync_recurring_exdates(
         google_refresh,
         google_client_id,
         google_client_secret,

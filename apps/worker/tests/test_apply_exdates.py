@@ -38,12 +38,12 @@ def test_update_google_cancels_exdate_instances(monkeypatch):
     def update_event(*_args, **_kwargs):
         return {"id": "jkqiak9vm569gpuvbmkcnghtcc", "etag": '"g2"'}
 
-    def cancel_recurring_exdates(_r, _c, _s, master_id, exdates):
+    def sync_recurring_exdates(_r, _c, _s, master_id, exdates):
         cancelled.append((master_id, tuple(exdates)))
-        return len(exdates)
+        return len(exdates), 0
 
     monkeypatch.setattr("calbridge.google_cal.update_event", update_event)
-    monkeypatch.setattr("calbridge.google_cal.cancel_recurring_exdates", cancel_recurring_exdates)
+    monkeypatch.setattr("calbridge.google_cal.sync_recurring_exdates", sync_recurring_exdates)
 
     event = _event()
     mapping = EventMapping(
@@ -79,12 +79,12 @@ def test_failed_exdate_cancel_keeps_hash_retryable(monkeypatch):
     def update_event(*_args, **_kwargs):
         return {"id": "jkqiak9vm569gpuvbmkcnghtcc", "etag": '"g2"'}
 
-    def cancel_recurring_exdates(_r, _c, _s, master_id, exdates):
+    def sync_recurring_exdates(_r, _c, _s, master_id, exdates):
         # Simulate a hard failure on every instance (rate limit, 500, etc.).
-        return 0
+        return 0, 0
 
     monkeypatch.setattr("calbridge.google_cal.update_event", update_event)
-    monkeypatch.setattr("calbridge.google_cal.cancel_recurring_exdates", cancel_recurring_exdates)
+    monkeypatch.setattr("calbridge.google_cal.sync_recurring_exdates", sync_recurring_exdates)
 
     event = _event()
     mapping = EventMapping(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -224,6 +224,81 @@ def cancel_recurring_exdates(
                 pass
             print(f"worker: skip cancel instance {instance_id}: {exc}")
     return applied
+
+
+def sync_recurring_exdates(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    master_event_id: str,
+    exdates: tuple[datetime | date, ...] | list[datetime | date],
+) -> tuple[int, int]:
+    """Apply Apple EXDATEs on Google: cancel current skips and restore removed ones.
+
+    Returns ``(cancelled_or_already_gone, restored)``.
+    """
+    if not master_event_id:
+        return 0, 0
+    cancelled = cancel_recurring_exdates(
+        refresh_token, client_id, client_secret, master_event_id, exdates
+    )
+    restored = restore_cancelled_instances_except(
+        refresh_token, client_id, client_secret, master_event_id, exdates
+    )
+    return cancelled, restored
+
+
+def restore_cancelled_instances_except(
+    refresh_token: str,
+    client_id: str,
+    client_secret: str,
+    master_event_id: str,
+    exdates: tuple[datetime | date, ...] | list[datetime | date],
+) -> int:
+    """Re-confirm cancelled instances that are no longer in Apple's EXDATE list."""
+    keep_ids = {google_instance_id(master_event_id, value) for value in exdates}
+    service = _service(refresh_token, client_id, client_secret)
+    time_min = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat().replace("+00:00", "Z")
+    time_max = (datetime.now(timezone.utc) + timedelta(days=548)).isoformat().replace("+00:00", "Z")
+    restored = 0
+    page_token: str | None = None
+    while True:
+        request: dict[str, Any] = {
+            "calendarId": "primary",
+            "eventId": master_event_id,
+            "timeMin": time_min,
+            "timeMax": time_max,
+            "showDeleted": True,
+            "maxResults": 250,
+        }
+        if page_token:
+            request["pageToken"] = page_token
+        try:
+            response = service.events().instances(**request).execute()
+        except Exception as exc:
+            print(f"worker: skip list instances for {master_event_id}: {exc}")
+            break
+        for item in response.get("items") or []:
+            if str(item.get("status") or "").lower() != "cancelled":
+                continue
+            instance_id = str(item.get("id") or "")
+            if not instance_id or instance_id in keep_ids:
+                continue
+            try:
+                service.events().patch(
+                    calendarId="primary",
+                    eventId=instance_id,
+                    body={"status": "confirmed"},
+                ).execute()
+                restored += 1
+            except Exception as exc:
+                if is_resource_gone(exc):
+                    continue
+                print(f"worker: skip restore instance {instance_id}: {exc}")
+        page_token = response.get("nextPageToken")
+        if not page_token:
+            break
+    return restored
 
 
 def watch_primary(
