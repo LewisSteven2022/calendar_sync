@@ -168,6 +168,22 @@ def apply_actions(
                 )
             icloud.put_event(apple_id, app_password, href, apple_event)
             gid = action.event.google_event_id or ""
+            google_etag = action.event.etag
+            # Stamp Google with appleUid so later syncs do not keep seeing uid=google:{id}
+            # and rewrite Apple under a new CalDAV UID every tick.
+            if gid:
+                try:
+                    stamped = google_cal.update_event(
+                        google_refresh,
+                        google_client_id,
+                        google_client_secret,
+                        gid,
+                        apple_event,
+                    )
+                    google_etag = stamped.get("etag") or google_etag
+                except Exception as exc:
+                    if not google_cal.is_nonfatal_google_write_error(exc):
+                        print(f"worker: skip stamp appleUid on {gid}: {exc}")
             store.upsert_mapping(
                 user_id,
                 EventMapping(
@@ -175,17 +191,23 @@ def apply_actions(
                     apple_calendar_href=href,
                     google_event_id=gid,
                     apple_etag=action.event.etag,
-                    google_etag=action.event.etag,
+                    google_etag=google_etag,
                     origin="google",
                     generation=1,
-                    last_written_hash=event_hash(action.event),
+                    last_written_hash=event_hash(apple_event),
                 ),
             )
         elif action.type == "update_apple" and action.event:
-            icloud.put_event(apple_id, app_password, action.event.calendar_href, action.event)
+            to_write = action.event
+            if action.mapping and to_write.uid != action.mapping.apple_uid:
+                to_write = NormalizedEvent(
+                    **{**to_write.__dict__, "uid": action.mapping.apple_uid}
+                )
+            icloud.put_event(apple_id, app_password, to_write.calendar_href, to_write)
             if action.mapping:
-                action.mapping.apple_etag = action.event.etag
-                action.mapping.last_written_hash = event_hash(action.event)
+                # action.event carries the Google etag that triggered this write.
+                action.mapping.google_etag = action.event.etag
+                action.mapping.last_written_hash = event_hash(to_write)
                 action.mapping.generation += 1
                 store.upsert_mapping(user_id, action.mapping)
         elif action.type == "delete_apple" and action.mapping:

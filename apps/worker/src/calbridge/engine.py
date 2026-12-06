@@ -104,6 +104,7 @@ def reconcile(
                             google_event,
                             event.calendar_href,
                             preserve_exdates=event.exdates,
+                            apple_uid=mapping.apple_uid,
                         ),
                         mapping=mapping,
                         reason="google_newer",
@@ -122,6 +123,7 @@ def reconcile(
                             google_event,
                             event.calendar_href,
                             preserve_exdates=event.exdates,
+                            apple_uid=mapping.apple_uid,
                         ),
                         mapping=mapping,
                         reason="conflict_google_wins",
@@ -261,14 +263,20 @@ def _with_calendar(
     href: str,
     *,
     preserve_exdates: tuple[datetime | date, ...] | None = None,
+    apple_uid: str | None = None,
 ) -> NormalizedEvent:
     """Copy an event onto a calendar href.
 
     ``preserve_exdates`` is used when writing Google → Apple: Google instance
     cancellations are not EXDATEs, so the Apple series would otherwise lose skips.
+
+    ``apple_uid`` must be set for update_apple: Google-native events use a synthetic
+    ``google:{id}`` uid until private props are stamped, and writing that uid to
+    CalDAV creates a new Apple event every sync (duplicate storm).
     """
+    uid = apple_uid or event.uid
     return NormalizedEvent(
-        uid=event.uid if not event.uid.startswith("google:") else event.uid,
+        uid=uid,
         calendar_href=href,
         summary=event.summary,
         description=event.description,

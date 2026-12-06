@@ -179,3 +179,59 @@ def test_google_newer_update_apple_preserves_apple_exdates():
     assert actions[0].event is not None
     assert actions[0].event.exdates == exdates
     assert actions[0].event.summary == "Luca swimming lesson (edited)"
+    assert actions[0].event.uid == apple.uid
+
+
+def test_google_newer_update_apple_uses_mapping_uid_not_synthetic_google_uid():
+    """Unstamped Google events must not rewrite Apple under UID google:{id}."""
+    from calbridge.engine import reconcile
+    from calbridge.models import EventMapping
+
+    cal = "https://caldav/sind/"
+    zone = ZoneInfo("Europe/Jersey")
+    start = datetime(2026, 12, 6, 15, 0, tzinfo=zone)
+    end = datetime(2026, 12, 6, 16, 0, tzinfo=zone)
+    apple = NormalizedEvent(
+        uid="34f3ee16-3a3d-4541-a222-d2529d291a15",
+        calendar_href=cal,
+        summary="Tintos, soft play",
+        description="",
+        location="",
+        start=start,
+        end=end,
+        all_day=False,
+        rrule=None,
+        etag='"apple-1"',
+        updated=start,
+        origin="google",
+    )
+    google = NormalizedEvent(
+        uid="google:v9c1fuot29inaacdfrbeqdf4mg",
+        calendar_href=cal,
+        summary="Tintos, soft play",
+        description="",
+        location="Tintos Softplay",
+        start=start,
+        end=end,
+        all_day=False,
+        rrule=None,
+        etag='"google-2"',
+        updated=datetime(2026, 12, 6, 16, 0, tzinfo=zone),
+        origin="google",
+        google_event_id="v9c1fuot29inaacdfrbeqdf4mg",
+    )
+    mapping = EventMapping(
+        apple_uid=apple.uid,
+        apple_calendar_href=cal,
+        google_event_id="v9c1fuot29inaacdfrbeqdf4mg",
+        apple_etag='"apple-1"',
+        google_etag='"google-1"',
+        origin="google",
+        generation=1,
+        last_written_hash=event_hash(apple),
+    )
+    actions = reconcile([apple], [google], [mapping], cal, {cal})
+    assert [a.type for a in actions] == ["update_apple"]
+    assert actions[0].event is not None
+    assert actions[0].event.uid == apple.uid
+    assert not actions[0].event.uid.startswith("google:")
