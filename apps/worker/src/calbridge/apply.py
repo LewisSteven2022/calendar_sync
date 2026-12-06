@@ -41,6 +41,7 @@ def apply_actions(
         "delete_apple": 0,
         "skipped_google": 0,
         "cancel_google_instance": 0,
+        "restore_google_instance": 0,
     }
     for action in actions:
         counts[action.type] = counts.get(action.type, 0) + 1
@@ -56,20 +57,18 @@ def apply_actions(
                     continue
                 raise
             generation = (action.mapping.generation + 1) if action.mapping else 1
-            store.upsert_mapping(
-                user_id,
-                EventMapping(
-                    apple_uid=action.event.uid,
-                    apple_calendar_href=action.event.calendar_href,
-                    google_event_id=created["id"],
-                    apple_etag=action.event.etag,
-                    google_etag=created.get("etag"),
-                    origin="apple",
-                    generation=generation,
-                    last_written_hash=event_hash(action.event),
-                ),
+            mapping = EventMapping(
+                apple_uid=action.event.uid,
+                apple_calendar_href=action.event.calendar_href,
+                google_event_id=created["id"],
+                apple_etag=action.event.etag,
+                google_etag=created.get("etag"),
+                origin="apple",
+                generation=generation,
+                last_written_hash=_hash_until_exdates_applied(action.event),
             )
-            cancelled = _apply_exdates(
+            store.upsert_mapping(user_id, mapping)
+            cancelled, restored = _sync_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
@@ -77,20 +76,13 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
-            if cancelled:
+            counts["restore_google_instance"] += restored
+            _finalize_exdate_hash(store, user_id, mapping, action.event, cancelled)
+            if cancelled or restored:
                 _refresh_mapping_google_etag(
                     store,
                     user_id,
-                    EventMapping(
-                        apple_uid=action.event.uid,
-                        apple_calendar_href=action.event.calendar_href,
-                        google_event_id=created["id"],
-                        apple_etag=action.event.etag,
-                        google_etag=created.get("etag"),
-                        origin="apple",
-                        generation=generation,
-                        last_written_hash=event_hash(action.event),
-                    ),
+                    mapping,
                     google_refresh,
                     google_client_id,
                     google_client_secret,
@@ -127,7 +119,7 @@ def apply_actions(
                 raise
             if not still_mapped:
                 continue
-            cancelled = _apply_exdates(
+            cancelled, restored = _sync_exdates(
                 google_refresh,
                 google_client_id,
                 google_client_secret,
@@ -135,9 +127,11 @@ def apply_actions(
                 action.event,
             )
             counts["cancel_google_instance"] += cancelled
-            # Instance cancels bump the series etag; refresh so the next tick
+            counts["restore_google_instance"] += restored
+            _finalize_exdate_hash(store, user_id, action.mapping, action.event, cancelled)
+            # Instance cancels/restores bump the series etag; refresh so the next tick
             # does not treat that as "Google newer" and rewrite Apple without EXDATEs.
-            if cancelled:
+            if cancelled or restored:
                 _refresh_mapping_google_etag(
                     store,
                     user_id,
@@ -173,15 +167,18 @@ def apply_actions(
             # and rewrite Apple under a new CalDAV UID every tick.
             if gid:
                 try:
-                    stamped = google_cal.update_event(
+                    stamped = google_cal.stamp_apple_link(
                         google_refresh,
                         google_client_id,
                         google_client_secret,
                         gid,
-                        apple_event,
+                        apple_uid=apple_event.uid,
+                        calendar_href=href,
                     )
                     google_etag = stamped.get("etag") or google_etag
                 except Exception as exc:
+                    # Leave google_etag unset so the next sync retries the stamp.
+                    google_etag = None
                     if not google_cal.is_nonfatal_google_write_error(exc):
                         print(f"worker: skip stamp appleUid on {gid}: {exc}")
             store.upsert_mapping(
@@ -190,7 +187,8 @@ def apply_actions(
                     apple_uid=apple_event.uid,
                     apple_calendar_href=href,
                     google_event_id=gid,
-                    apple_etag=action.event.etag,
+                    # CalDAV put does not return an etag here; never store Google's.
+                    apple_etag=None,
                     google_etag=google_etag,
                     origin="google",
                     generation=1,
@@ -207,8 +205,25 @@ def apply_actions(
             if action.mapping:
                 # action.event carries the Google etag that triggered this write.
                 action.mapping.google_etag = action.event.etag
+                action.mapping.apple_etag = None
                 action.mapping.last_written_hash = event_hash(to_write)
                 action.mapping.generation += 1
+                if action.mapping.google_event_id:
+                    try:
+                        stamped = google_cal.stamp_apple_link(
+                            google_refresh,
+                            google_client_id,
+                            google_client_secret,
+                            action.mapping.google_event_id,
+                            apple_uid=action.mapping.apple_uid,
+                            calendar_href=action.mapping.apple_calendar_href,
+                        )
+                        action.mapping.google_etag = stamped.get("etag") or action.mapping.google_etag
+                    except Exception as exc:
+                        if not google_cal.is_nonfatal_google_write_error(exc):
+                            print(
+                                f"worker: skip stamp appleUid on {action.mapping.google_event_id}: {exc}"
+                            )
                 store.upsert_mapping(user_id, action.mapping)
         elif action.type == "delete_apple" and action.mapping:
             if action.extra.get("delete_remote", "1") != "0":
@@ -228,17 +243,40 @@ def apply_actions(
     return counts
 
 
-def _apply_exdates(
+def _hash_until_exdates_applied(event: NormalizedEvent) -> str:
+    """Hash that omits EXDATEs until Google instance cancels succeed (allows retry)."""
+    if not event.exdates:
+        return event_hash(event)
+    return event_hash(NormalizedEvent(**{**event.__dict__, "exdates": ()}))
+
+
+def _finalize_exdate_hash(
+    store: Store,
+    user_id: str,
+    mapping: EventMapping,
+    event: NormalizedEvent,
+    applied: int,
+) -> None:
+    """Commit full content hash only when every EXDATE is applied on Google."""
+    if not event.exdates:
+        return
+    if applied < len(event.exdates):
+        return
+    mapping.last_written_hash = event_hash(event)
+    store.upsert_mapping(user_id, mapping)
+
+
+def _sync_exdates(
     google_refresh: str,
     google_client_id: str,
     google_client_secret: str,
     google_event_id: str,
     event: NormalizedEvent,
-) -> int:
-    """Mirror Apple EXDATE skips as cancelled Google recurring instances."""
-    if not event.exdates or not google_event_id:
-        return 0
-    return google_cal.cancel_recurring_exdates(
+) -> tuple[int, int]:
+    """Cancel Apple EXDATEs on Google and restore occurrences no longer skipped."""
+    if not google_event_id or not event.rrule:
+        return 0, 0
+    return google_cal.sync_recurring_exdates(
         google_refresh,
         google_client_id,
         google_client_secret,
@@ -310,7 +348,8 @@ def _update_or_recreate_google(
 
     action.mapping.google_etag = updated.get("etag")
     action.mapping.apple_etag = action.event.etag
-    action.mapping.last_written_hash = event_hash(action.event)
+    # Defer EXDATE inclusion until cancels succeed so failed cancels retry.
+    action.mapping.last_written_hash = _hash_until_exdates_applied(action.event)
     action.mapping.generation += 1
     store.upsert_mapping(user_id, action.mapping)
     return True

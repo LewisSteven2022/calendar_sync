@@ -74,6 +74,35 @@ def test_google_instance_id_all_day_uses_date_only():
     assert google_instance_id(master, date(2026, 12, 25)) == f"{master}_20261225"
 
 
+def test_google_instance_id_fixed_offset_uses_wall_clock_in_local_zone():
+    """Apple sometimes emits TZID=\"UTC+01:00\"; wall clock must stay local, not +01→UTC."""
+    from datetime import timedelta, timezone as dt_timezone
+
+    master = "jkqiak9vm569gpuvbmkcnghtcc"
+    # Winter occurrence labeled with a fixed +01 offset (common iCloud quirk).
+    fixed = datetime(2026, 12, 25, 10, 30, tzinfo=dt_timezone(timedelta(hours=1)))
+    assert google_instance_id(master, fixed) == f"{master}_20261225T103000Z"
+
+
+def test_ics_exdate_with_utc_offset_tzid_matches_jersey_winter_instance():
+    ics = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:swim-1
+SUMMARY:Swim
+DTSTART;TZID="UTC+01:00":20261016T103000
+DTEND;TZID="UTC+01:00":20261016T110000
+RRULE:FREQ=WEEKLY
+EXDATE;TZID="UTC+01:00":20261225T103000
+END:VEVENT
+END:VCALENDAR
+"""
+    event = ics_to_normalized(ics, "cal", None, True)
+    assert event is not None
+    assert len(event.exdates) == 1
+    assert google_instance_id("master", event.exdates[0]) == "master_20261225T103000Z"
+
+
 def test_ics_round_trip_preserves_exdates():
     event = ics_to_normalized(ICS_WITH_EXDATE, "cal", None, True)
     assert event is not None
