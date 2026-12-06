@@ -99,7 +99,12 @@ def _unwrap(value: Any) -> datetime | date | None:
         return None
     if isinstance(value, vDDDTypes):
         value = value.dt
-    if isinstance(value, datetime) and value.tzinfo is None:
-        # Floating iCloud times: treat as Steve's local zone, not UTC.
-        return value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            # Floating iCloud times: treat as Steve's local zone, not UTC.
+            return value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+        # Fixed offsets (e.g. TZID="UTC+01:00") lack an IANA key — keep wall clock.
+        if not getattr(value.tzinfo, "key", None):
+            wall = value.replace(tzinfo=None)
+            return wall.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
     return value

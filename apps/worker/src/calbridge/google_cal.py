@@ -170,6 +170,22 @@ def get_event(
     return service.events().get(calendarId="primary", eventId=google_event_id).execute()
 
 
+def _occurrence_local_datetime(value: datetime) -> datetime:
+    """Normalize an occurrence timestamp for Google instance-id conversion.
+
+    iCloud sometimes labels EXDATE/DTSTART with fixed offsets like ``UTC+01:00``.
+    Converting that offset to UTC shifts the wall clock and misses the Google
+    instance id. Keep the wall clock and interpret it in the app local zone
+    whenever tzinfo has no IANA key.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+    if getattr(value.tzinfo, "key", None):
+        return value
+    wall = value.replace(tzinfo=None)
+    return wall.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+
+
 def google_instance_id(master_id: str, original_start: datetime | date) -> str:
     """Build the Google Calendar instance id for one occurrence of a series.
 
@@ -178,9 +194,7 @@ def google_instance_id(master_id: str, original_start: datetime | date) -> str:
     occurrence's original start converted to UTC.
     """
     if isinstance(original_start, datetime):
-        value = original_start
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=ZoneInfo(DEFAULT_EVENT_TIMEZONE))
+        value = _occurrence_local_datetime(original_start)
         utc = value.astimezone(timezone.utc)
         return f"{master_id}_{utc.strftime('%Y%m%dT%H%M%SZ')}"
     return f"{master_id}_{original_start.strftime('%Y%m%d')}"
