@@ -101,7 +101,7 @@ curl -sS https://daybridge-worker.fly.dev/health
 # expect {"ok":"true"}
 ```
 
-Keep `auto_stop_machines = false` / `min_machines_running = 1` so the sync loop stays alive.
+Keep `auto_stop_machines = "stop"` / `min_machines_running = 0` / `auto_start_machines = true` so the worker sleeps when idle. GitHub Actions wakes it every 30 minutes from 08:00 through 19:00 Europe/Jersey (`GET /health`); dashboard **Sync now** also auto-starts it. Do not set `min_machines_running = 1` or `auto_stop_machines = "off"` unless you want 24/7 billing again.
 
 ### B. Web on Vercel
 
