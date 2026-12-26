@@ -12,11 +12,13 @@ primary_region = "lhr"
 [http_service]
   internal_port = 8080
   force_https = true
-  # "off" = never auto-stop idle Machines (required for background sync).
-  auto_stop_machines = "off"
+  # Scale to zero when idle. GitHub Actions GET /health every 30 minutes
+  # 08:00–19:00 Europe/Jersey so Fly auto-starts the queue loop; dashboard
+  # Sync now / onboarding also auto-start. Do not raise min_machines_running
+  # or set auto_stop to "off" unless you intend 24/7 billing again.
+  auto_stop_machines = "stop"
   auto_start_machines = true
-  # Keep 1 until cutover; raise to 2 when queue claim is live in production.
-  min_machines_running = 1
+  min_machines_running = 0
 
   [[http_service.checks]]
     interval = "15s"
